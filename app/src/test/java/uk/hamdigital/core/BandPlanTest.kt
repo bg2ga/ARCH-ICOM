@@ -50,7 +50,7 @@ class BandPlanTest {
         assertEquals(1, BandPlan.presets.first { it.label == "航空" }.preampRaw)
         assertEquals(1, BandPlan.presets.first { it.label == "2m" }.preampRaw)
         assertEquals(1, BandPlan.presets.first { it.label == "70cm" }.preampRaw)
-        assertTrue(BandPlan.presets.filterNot { it.label in setOf("航空", "2m", "70cm", "23cm") }.all { it.preampRaw == 0 })
+        assertTrue(BandPlan.presets.filterNot { it.label in setOf("航空", "2m", "70cm", "23cm/1.2G") }.all { it.preampRaw == 0 })
     }
 }
 

@@ -66,6 +66,7 @@ public class IcomUdpBase {
     public int rigPort;
     public String rigIp;
     public int localPort;
+    public int preferredLocalPort = -1;
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     public int localId = SECURE_RANDOM.nextInt();
     public int remoteId;
@@ -127,7 +128,7 @@ public class IcomUdpBase {
 
     public synchronized void openStream() {
         if (udpClient != null) closeStream();
-        udpClient = new IcomUdpClient(-1, preferredNetwork);
+        udpClient = new IcomUdpClient(preferredLocalPort, preferredNetwork);
         udpClient.setOnUdpEvents(new IcomUdpClient.OnUdpEvents() {
             @Override
             public void OnReceiveData(DatagramSocket socket, DatagramPacket packet, byte[] data) {

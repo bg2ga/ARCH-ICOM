@@ -180,14 +180,21 @@ object AudioIn {
     @Volatile private var generation = 0L
     private var netBlock = ShortArray(0); private var netFill = 0      // the block being filled
     private var netPos = 0.0; private var netStep = 1.0                // resampling: position in the input, input samples a output sample
+    private var netInputRate = 48000
     private var netLast: Short = 0                                    // the previous input sample (for interpolation across packets)
 
     /** Receive audio from the radio over WiFi. */
-    fun netAudio(s: ShortArray, n: Int) {
+    fun netAudio(s: ShortArray, n: Int, sampleRate: Int = 48000) {
         val sink = netSink ?: return
         val completed = ArrayList<ShortArray>(2)
         synchronized(netLock) {
             if (!running || generation == 0L || n == 0 || netBlock.isEmpty()) return
+            if (netInputRate != sampleRate) {
+                netInputRate = sampleRate
+                netStep = sampleRate.toDouble() / rate.coerceAtLeast(1)
+                netPos = 0.0
+                netLast = 0
+            }
             var peak = 0
             for (i in 0 until n) { val v = abs(s[i].toInt()); if (v > peak) peak = v }
             val l = peak / 32768f

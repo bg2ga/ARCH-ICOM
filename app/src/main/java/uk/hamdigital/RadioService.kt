@@ -17,11 +17,21 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.net.wifi.WifiManager
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 
 class RadioService : Service() {
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var destroyed = false
+
     companion object {
         private const val CHANNEL = "radio"           // notification channel
         private const val ID = 1                      // notification id
+        @Volatile private var instance: RadioService? = null
+        @Volatile private var targetActive = false
 
         /** Start (or keep) the service - call while the app is on screen (Android allows starting it only then). */
         fun start(ctx: Context) {
@@ -30,12 +40,62 @@ class RadioService : Service() {
         }
 
         fun stop(ctx: Context) { ctx.stopService(Intent(ctx, RadioService::class.java)) }
+
+        fun linkTargetChanged(active: Boolean) {
+            targetActive = active
+            val service = instance ?: return
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (instance !== service || service.destroyed) return@post
+                service.updateKeepAliveLocks(active || uk.hamdigital.rig.IcomNet.hasActiveTarget())
+            }
+        }
     }
 
+    private fun updateKeepAliveLocks(active: Boolean) {
+        if (active) acquireKeepAliveLocks() else releaseKeepAliveLocks()
+    }
+
+    private fun acquireKeepAliveLocks() {
+        if (wakeLock?.isHeld != true) {
+            runCatching {
+                wakeLock = getSystemService(PowerManager::class.java)
+                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ARCH-ICOM:RadioLink")
+                    .apply { setReferenceCounted(false); acquire() }
+            }.onFailure { android.util.Log.w("ARCH-ICOM", "background wake lock failed", it) }
+        }
+        if (wifiLock?.isHeld != true) {
+            runCatching {
+                wifiLock = getSystemService(WifiManager::class.java)
+                    .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "ARCH-ICOM:RadioWifi")
+                    .apply { setReferenceCounted(false); acquire() }
+            }.onFailure { android.util.Log.w("ARCH-ICOM", "background Wi-Fi lock failed", it) }
+        }
+    }
+
+    private fun releaseKeepAliveLocks() {
+        runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
+        runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
+        wakeLock = null
+        wifiLock = null
+    }
+
+    override fun onDestroy() {
+        if (!destroyed) {
+            uk.hamdigital.core.PttLock.lock()
+            uk.hamdigital.audio.VoiceTx.stop()
+            uk.hamdigital.core.TxControl.stopAll()
+            uk.hamdigital.rig.IcomNet.forceUnkey()
+        }
+        destroyed = true
+        releaseKeepAliveLocks()
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
     override fun onBind(intent: Intent?): IBinder? = null // (started, not bound)
 
     /** The app swiped away from the recent apps: log out of the radio (while this service still keeps the network), then stop. */
     override fun onTaskRemoved(rootIntent: Intent?) {
+        uk.hamdigital.rig.IcomNet.suppressAutoLogin()
         ArchFloatingPttService.disableFromExit(this)
         uk.hamdigital.core.PttLock.lock()
         uk.hamdigital.audio.VoiceTx.stop()
@@ -45,13 +105,14 @@ class RadioService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        instance = this
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "电台连接", NotificationManager.IMPORTANCE_LOW).apply {
             description = "ARCH-ICOM 正在保持电台连接和接收音频" }) // (quiet: no sound)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE) // tap: back to the app
         val n: Notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher_fg).setContentTitle("ARCH-ICOM")
-            .setContentText("正在保持 IC-705 连接和接收音频").setContentIntent(open).setOngoing(true).build()
+            .setContentText("正在保持电台连接和接收音频").setContentIntent(open).setOngoing(true).build()
         var type = 0                                  // what the service does in the background (Android 14 asks)
         if (Build.VERSION.SDK_INT >= 29) {
             type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
@@ -60,8 +121,11 @@ class RadioService : Service() {
         }
         try { if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, type) else startForeground(ID, n) }
         catch (e: Exception) { android.util.Log.w("ARCH-ICOM", "RadioService foreground start failed", e); stopSelf() }
-        if (intent == null && !uk.hamdigital.rig.IcomNet.hasActiveTarget()) {
+        updateKeepAliveLocks(targetActive || uk.hamdigital.rig.IcomNet.hasActiveTarget())
+        if (intent == null && !uk.hamdigital.rig.IcomNet.hasActiveTarget() && uk.hamdigital.rig.IcomNet.autoLoginAllowed()) {
             Thread({
+                val auto = runBlocking { (application as HamDigitalApp).settings.flow.first().autoConnect }
+                if (!auto) { stopSelf(); return@Thread }
                 val profile = uk.hamdigital.core.RadioProfiles.active(this)
                 if (profile == null || profile.address.isBlank() || profile.user.isBlank() || profile.password.isBlank()) stopSelf()
                 else uk.hamdigital.rig.IcomNet.connect(

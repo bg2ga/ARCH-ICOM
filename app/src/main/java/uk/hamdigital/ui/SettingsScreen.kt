@@ -11,6 +11,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -37,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.text.font.FontWeight
@@ -91,6 +93,8 @@ fun SettingsScreen(vm: MainViewModel) {
     var profiles by remember { mutableStateOf(emptyList<RadioProfile>()) }
     var saveName by rememberSaveable { mutableStateOf(false) }
     var profileName by rememberSaveable { mutableStateOf("") }
+    var renameProfile by remember { mutableStateOf<RadioProfile?>(null) }
+    var renameProfileName by rememberSaveable { mutableStateOf("") }
     var address by rememberSaveable { mutableStateOf(s.wifiIp.ifBlank { active?.address.orEmpty() }) }
     var user by rememberSaveable { mutableStateOf(s.wifiUser.ifBlank { active?.user.orEmpty() }) }
     var password by remember { mutableStateOf(active?.password.orEmpty()) }
@@ -98,6 +102,7 @@ fun SettingsScreen(vm: MainViewModel) {
     var control by rememberSaveable { mutableStateOf(s.wifiPort.toString()) }
     var serial by rememberSaveable { mutableStateOf(s.wifiCivPort.toString()) }
     var audio by rememberSaveable { mutableStateOf(s.wifiAudioPort.toString()) }
+    var gatewayCom by rememberSaveable { mutableStateOf(s.gatewayComPort.toString()) }
     var updateStatus by rememberSaveable { mutableStateOf("") }
     var profileError by rememberSaveable { mutableStateOf("") }
     var exitAsk by rememberSaveable { mutableStateOf(false) }
@@ -126,6 +131,7 @@ fun SettingsScreen(vm: MainViewModel) {
             control = loadedActive.controlPort.toString()
             serial = loadedActive.serialPort.toString()
             audio = loadedActive.audioPort.toString()
+            gatewayCom = loadedActive.gatewayComPort.toString()
         }
         if (activeId.isNotBlank() && activeId in snapshot.unreadableIds) {
             password = ""
@@ -160,9 +166,11 @@ fun SettingsScreen(vm: MainViewModel) {
                 val old = profiles.firstOrNull { it.address == address.trim() && it.user == user.trim() }
                 val profile = RadioProfile(
                     id = old?.id ?: java.util.UUID.randomUUID().toString(),
-                    name = profileName.ifBlank { address.ifBlank { "IC-705" } },
+                    name = profileName.ifBlank { address.ifBlank { "电台" } },
                     address = address.trim(), user = user.trim(), password = password, model = s.rigModel,
-                    controlPort = cp, serialPort = sp, audioPort = ap, useDefaultPorts = defaults,
+                    controlPort = cp, serialPort = sp, audioPort = ap,
+                    gatewayComPort = gatewayCom.toIntOrNull()?.coerceIn(1, 255) ?: 3,
+                    useDefaultPorts = defaults,
                 )
                 scope.launch {
                     val (ok, loaded) = withContext(Dispatchers.IO) {
@@ -179,6 +187,37 @@ fun SettingsScreen(vm: MainViewModel) {
         dismissButton = { TextButton({ saveName = false }) { uk.hamdigital.ui.Text("取消") } },
     )
 
+    renameProfile?.let { profile ->
+        AlertDialog(
+            onDismissRequest = { renameProfile = null },
+            title = { uk.hamdigital.ui.Text("编辑电台名称") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(renameProfileName, { renameProfileName = it }, label = { uk.hamdigital.ui.Text("电台名称") }, singleLine = true)
+                    uk.hamdigital.ui.Text(profile.address, color = Pal.Muted, fontSize = 11.sp)
+                }
+            },
+            confirmButton = {
+                TextButton({
+                    val value = renameProfileName.trim()
+                    if (value.isBlank()) return@TextButton
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) { RadioProfiles.rename(ctx, profile.id, value) }
+                        if (!ok) {
+                            profileError = "电台名称保存失败，请检查应用存储后重试。"
+                            return@launch
+                        }
+                        val loaded = withContext(Dispatchers.IO) { RadioProfiles.load(ctx) to RadioProfiles.active(ctx) }
+                        profiles = loaded.first
+                        active = loaded.second
+                        renameProfile = null
+                    }
+                }) { uk.hamdigital.ui.Text("保存") }
+            },
+            dismissButton = { TextButton({ renameProfile = null }) { uk.hamdigital.ui.Text("取消") } },
+        )
+    }
+
     if (profileError.isNotBlank()) AlertDialog(
         onDismissRequest = { profileError = "" },
         title = { uk.hamdigital.ui.Text("保存密码失败") },
@@ -194,6 +233,7 @@ fun SettingsScreen(vm: MainViewModel) {
             TextButton({
                 uk.hamdigital.core.PttLock.lock()
                 exitAsk = false
+                IcomNet.suppressAutoLogin()
                 IcomNet.disconnect {
                     scope.launch {
                         val cleared = withContext(Dispatchers.IO) { RadioProfiles.clearPasswords(ctx) }
@@ -247,6 +287,7 @@ fun SettingsScreen(vm: MainViewModel) {
                     s = s, profiles = profiles, active = active, address = address, user = user,
                     modelId = s.rigModel,
                     password = password, defaults = defaults, control = control, serial = serial, audio = audio,
+                    gatewayCom = gatewayCom,
                     net = net, connected = rig.link == RigState.Link.CONNECTED,
                     onModel = { id ->
                         if (rig.link != RigState.Link.CONNECTED) {
@@ -256,12 +297,19 @@ fun SettingsScreen(vm: MainViewModel) {
                     },
                     onAddress = { address = it }, onUser = { user = it }, onPassword = { password = it },
                     onDefaults = { defaults = it }, onControl = { control = it }, onSerial = { serial = it }, onAudio = { audio = it },
+                    onGatewayCom = { gatewayCom = it },
+                    onAutoConnect = { enabled -> vm.updateSettings { it.copy(autoConnect = enabled) } },
+                    onRenameProfile = { p ->
+                        renameProfile = p
+                        renameProfileName = p.displayName()
+                    },
                     onUseProfile = { p ->
                         active = p
                         vm.updateSettings { p.applyTo(it) }
                         Ic705.configureModel(p.model, s.civAddr)
                         address = p.address; user = p.user; password = p.password
                         defaults = p.useDefaultPorts; control = p.controlPort.toString(); serial = p.serialPort.toString(); audio = p.audioPort.toString()
+                        gatewayCom = p.gatewayComPort.toString()
                         scope.launch {
                             val loaded = withContext(Dispatchers.IO) {
                                 RadioProfiles.markActive(ctx, p.id)
@@ -287,18 +335,31 @@ fun SettingsScreen(vm: MainViewModel) {
                     },
                     onSaveProfile = { profileName = address.ifBlank { "电台" }; saveName = true },
                     onConnect = {
+                        if (pendingGeneration > 0L || IcomNet.hasActiveTarget()) {
+                            profileError = "已有电台连接任务正在进行，请等待完成或先断开。"
+                            return@ConnectionSection
+                        }
                         val cp = if (defaults) 50001 else control.toIntOrNull() ?: 0
                         val sp = if (defaults) 50002 else serial.toIntOrNull() ?: 0
                         val ap = if (defaults) 50003 else audio.toIntOrNull() ?: 0
-                        if (address.isNotBlank() && user.isNotBlank() && password.isNotBlank() && cp in 1..65535 && sp in 1..65535 && ap in 1..65535 && cp != sp && cp != ap && sp != ap) {
-                            vm.updateSettings { it.copy(rigModel = s.rigModel, wifiIp = address.trim(), wifiPort = cp, wifiCivPort = sp, wifiAudioPort = ap, useDefaultPorts = defaults, wifiUser = user.trim(), audio = AudioChoice.WIFI) }
+                        val gatewayComValue = gatewayCom.toIntOrNull() ?: 0
+                        val gatewayValid = s.rigModel != uk.hamdigital.core.RigModels.IC7300.id || gatewayComValue in 1..255
+                        if (address.isNotBlank() && user.isNotBlank() && password.isNotBlank() && cp in 1..65535 && sp in 1..65535 && ap in 1..65535 && cp != sp && cp != ap && sp != ap && gatewayValid) {
+                            vm.updateSettings { it.copy(rigModel = s.rigModel, wifiIp = address.trim(), wifiPort = cp, wifiCivPort = sp, wifiAudioPort = ap, gatewayComPort = if (gatewayValid) gatewayComValue else 3, useDefaultPorts = defaults, wifiUser = user.trim(), audio = AudioChoice.WIFI) }
                             val old = profiles.firstOrNull { it.address == address.trim() && it.user == user.trim() }
                             val profile = (old ?: RadioProfile(name = address.trim(), address = address.trim(), user = user.trim(), password = password)).copy(
                                 address = address.trim(), user = user.trim(), password = password, model = s.rigModel,
-                                controlPort = cp, serialPort = sp, audioPort = ap, useDefaultPorts = defaults,
+                                controlPort = cp, serialPort = sp, audioPort = ap,
+                                gatewayComPort = gatewayCom.toIntOrNull()?.coerceIn(1, 255) ?: 3,
+                                useDefaultPorts = defaults,
                             )
                             pendingProfile = profile
-                            pendingGeneration = IcomNet.connect(ctx, address.trim(), cp, user.trim(), password, sp, ap, powerOn = true, modelId = s.rigModel)
+                            val generation = IcomNet.connect(ctx, address.trim(), cp, user.trim(), password, if (defaults) -1 else sp, if (defaults) -1 else ap, powerOn = true, modelId = s.rigModel)
+                            pendingGeneration = generation
+                            if (generation <= 0L) {
+                                pendingProfile = null
+                                profileError = IcomNet.status.value.ifBlank { "无法启动连接任务" }
+                            }
                         }
                     },
                     onDisconnect = {
@@ -368,22 +429,26 @@ private fun SettingsHome(
 private fun ConnectionSection(
     s: uk.hamdigital.core.Settings, profiles: List<RadioProfile>, active: RadioProfile?, address: String, user: String,
     modelId: String,
-    password: String, defaults: Boolean, control: String, serial: String, audio: String, net: String, connected: Boolean,
+    password: String, defaults: Boolean, control: String, serial: String, audio: String, gatewayCom: String,
+    net: String, connected: Boolean,
     onModel: (String) -> Unit,
     onAddress: (String) -> Unit, onUser: (String) -> Unit, onPassword: (String) -> Unit, onDefaults: (Boolean) -> Unit,
-    onControl: (String) -> Unit, onSerial: (String) -> Unit, onAudio: (String) -> Unit,
-    onUseProfile: (RadioProfile) -> Unit, onDeleteProfile: (RadioProfile) -> Unit, onSaveProfile: () -> Unit,
+    onControl: (String) -> Unit, onSerial: (String) -> Unit, onAudio: (String) -> Unit, onGatewayCom: (String) -> Unit,
+    onAutoConnect: (Boolean) -> Unit,
+    onUseProfile: (RadioProfile) -> Unit, onRenameProfile: (RadioProfile) -> Unit, onDeleteProfile: (RadioProfile) -> Unit, onSaveProfile: () -> Unit,
     onConnect: () -> Unit, onDisconnect: () -> Unit,
 ) {
     GroupTitle("已保存的电台")
+    ToggleRow("开机自动连接", "启动 APP 后自动连接上次使用的电台；关闭后仍保留地址、账户和密码", s.autoConnect, onAutoConnect)
     if (profiles.isEmpty()) uk.hamdigital.ui.Text("还没有保存电台。填写下方资料后点“保存为档案”。", color = Pal.Muted, fontSize = 12.sp)
+    else uk.hamdigital.ui.Text("长按任意电台可编辑名称；名称会显示在登录页的设备选择中。", color = Pal.Muted, fontSize = 10.sp)
     profiles.forEach { p ->
         val current = active?.id == p.id
         Surface(color = if (current) Pal.Accent.copy(alpha = 0.22f) else Pal.Tert, shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.padding(horizontal = 9.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f).pointerInput(p.id) { detectTapGestures(onLongPress = { onRenameProfile(p) }) }) {
                     uk.hamdigital.ui.Text(p.displayName(), color = if (current) Pal.Cyan else Pal.Text, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    uk.hamdigital.ui.Text(uk.hamdigital.core.RigModels.displayName(p.model) + " · " + p.address + "   控制 " + p.controlPort + " / 串口 " + p.serialPort + " / 音频 " + p.audioPort, color = Pal.Muted, fontSize = 10.sp)
+                    uk.hamdigital.ui.Text(uk.hamdigital.core.RigModels.displayName(p.model) + " · " + p.address + "   控制 " + p.controlPort + " / 串口 " + p.serialPort + " / 音频 " + p.audioPort + if (p.model == uk.hamdigital.core.RigModels.IC7300.id) " / COM " + p.gatewayComPort else "", color = Pal.Muted, fontSize = 10.sp)
                 }
                 TextButton({ onUseProfile(p) }, enabled = !connected) { uk.hamdigital.ui.Text("使用", color = if (connected) Pal.Dim else Pal.Cyan, fontSize = 11.sp) }
                 TextButton({ onDeleteProfile(p) }) { uk.hamdigital.ui.Text("删除", color = Pal.Red, fontSize = 11.sp) }
@@ -396,7 +461,17 @@ private fun ConnectionSection(
     uk.hamdigital.core.RigModels.selectableNetwork.forEach { model ->
         ChoiceRow(model.displayName, modelId == model.id, enabled = !connected) { onModel(model.id) }
     }
-    uk.hamdigital.ui.Text("直接网络支持：IC-705、IC-7300MK2、IC-9700。IC-7300 原版无内置 LAN，只能 USB 本地或外接网关，不能手机直连。", color = Pal.Amber, fontSize = 10.sp, lineHeight = 15.sp)
+    if (modelId == uk.hamdigital.core.RigModels.AUTO) uk.hamdigital.ui.Text(
+        "连接 IC-7300 RS-BA1 Server 网关时必须选择 IC-7300。",
+        color = Pal.Amber,
+        fontSize = 10.sp,
+        lineHeight = 15.sp,
+    )
+    if (modelId == uk.hamdigital.core.RigModels.IC7300.id) {
+        GroupTitle("RS-BA1 网关")
+        CompactField(gatewayCom, { onGatewayCom(it.filter(Char::isDigit).take(3)) }, "Server 端虚拟 COM 口（例如 3）", Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
+        uk.hamdigital.ui.Text("该号码必须与 Server PC 上使用的虚拟串口编号一致。ARCH-ICOM 通过 UDP 建立 CI-V 通道，不需要手机上再安装虚拟串口驱动。", color = Pal.Muted, fontSize = 10.sp, lineHeight = 15.sp)
+    }
     if (connected) uk.hamdigital.ui.Text("连接期间不能更改电台型号；请先断开连接。", color = Pal.Muted, fontSize = 10.sp)
     GroupTitle("网络地址")
     CompactField(address, onAddress, "地址（IP 或域名）", Modifier.fillMaxWidth())
@@ -436,7 +511,7 @@ private fun AudioSection(vm: MainViewModel, s: uk.hamdigital.core.Settings, usbA
     AudioChoice.entries.forEach { choice -> ChoiceRow(audioLabel(choice), s.audio == choice) { vm.updateSettings { it.copy(audio = choice) } } }
     uk.hamdigital.ui.Text(usbAudio?.let { "已发现 USB 音频：" + it } ?: "未发现 USB 音频", color = if (usbAudio != null) Pal.Green else Pal.Muted, fontSize = 11.sp)
     GroupTitle("后台")
-    ToggleRow("后台常驻", "息屏或切到其他应用时保持电台连接；默认开启", s.backgroundKeepAlive) { enabled ->
+    ToggleRow("后台常驻", "息屏或切到其他应用时保持电台连接；会持有低功耗锁，耗电略增", s.backgroundKeepAlive) { enabled ->
         vm.updateSettings {
             if (enabled) it.copy(backgroundKeepAlive = true)
             else it.copy(backgroundKeepAlive = false, backgroundAudio = false, floatingPtt = false)
@@ -515,7 +590,7 @@ private fun DisplaySection(vm: MainViewModel, s: uk.hamdigital.core.Settings) {
 private fun FirmwareSection() {
     GroupTitle("兼容范围")
     uk.hamdigital.ui.Text("ARCH-ICOM 当前支持内置 LAN 的 IC-705、IC-7300MK2 和 IC-9700。收音机型号自动从 CI-V 地址识别，也可在“电台连接”中手动指定。", color = Pal.Text2, fontSize = 12.sp, lineHeight = 17.sp)
-    uk.hamdigital.ui.Text("IC-7300 原版没有内置 LAN/WiFi；RS-BA1 通常通过电脑 USB 服务端远程。本应用不会把它伪装成手机直连机型。", color = Pal.Amber, fontSize = 12.sp, lineHeight = 17.sp)
+    uk.hamdigital.ui.Text("IC-7300 原版没有内置 LAN/WiFi；ARCH-ICOM 通过用户自己的 RS-BA1 Server PC 网关连接，并要求填写网关虚拟 COM 口编号。本应用不会把 IC-7300 伪装成内置 LAN 机型。", color = Pal.Amber, fontSize = 12.sp, lineHeight = 17.sp)
     uk.hamdigital.ui.Text("远程发射必须开启电台本机 TX Time-out Timer，并确认假负载或天线、功率与 SWR。", color = Pal.Muted, fontSize = 11.sp, lineHeight = 16.sp)
 }
 

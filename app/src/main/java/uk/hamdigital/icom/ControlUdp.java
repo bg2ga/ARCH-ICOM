@@ -9,6 +9,7 @@ package uk.hamdigital.icom;
 import android.util.Log;
 
 import java.net.DatagramPacket;
+import java.util.Arrays;
 import java.util.Timer;
 import java.util.TimerTask;
 
@@ -20,6 +21,8 @@ public class ControlUdp extends IcomUdpBase {
 
 
     public Timer tokenTimer;//续订令牌的时钟
+    private Timer connectionProbeTimer;//服务器网关有时不会主动推进到传输参数阶段
+    private volatile long lastConnectionRequestMs = 0L;
 
     public String userName;
     public String password;
@@ -27,6 +30,8 @@ public class ControlUdp extends IcomUdpBase {
     public String audioName = "";
     public byte[] rigMacAddress = new byte[6];//0xA8、0x90包中提供
     public String connectionMode = "";
+    private byte[] transportReplyId;
+    private final boolean gatewayMode;
 
     public boolean gotAuthOK = false;//token认证通过了
     public boolean isAuthenticated = false;//登录成功
@@ -38,7 +43,8 @@ public class ControlUdp extends IcomUdpBase {
     public AudioUdp audioUdp;
 
 
-    public ControlUdp(String userName, String password, String remoteIp, int remotePort) {
+    public ControlUdp(String userName, String password, String remoteIp, int remotePort, boolean gatewayMode) {
+        this.gatewayMode = gatewayMode;
         udpStyle = IcomUdpStyle.ControlUdp;
         this.userName = userName;
         this.password = password;
@@ -80,6 +86,7 @@ public class ControlUdp extends IcomUdpBase {
                 onReceiveConnInfoPacket(data);
                 break;
             case IComPacketTypes.CAP_CAPABILITIES_SIZE://0xA8数据包,返回civ地址
+                if (data.length >= 82) transportReplyId = Arrays.copyOfRange(data, 66, 82);
                 byte[] audioCap = IComPacketTypes.CapCapabilitiesPacket.getRadioCapPacket(data, 0);
                 if (audioCap != null) {
                     civUdp.supportTX = IComPacketTypes.RadioCapPacket.getSupportTX(audioCap);
@@ -118,6 +125,7 @@ public class ControlUdp extends IcomUdpBase {
                 sendTokenPacket(IComPacketTypes.TOKEN_TYPE_CONFIRM);//发送令牌确认包 0x40
                 startTokenTimer();//启动令牌续订时钟
                 isAuthenticated = true;
+                scheduleConnectionProbe();
             }
         }
         if (onStreamEvents != null) {//触发认证事件
@@ -132,6 +140,9 @@ public class ControlUdp extends IcomUdpBase {
      */
     public void onReceiveStatusPacket(byte[] data) {
         //if (this.authDone) return;//6100会频繁激活0x50包
+        stopTimer(connectionProbeTimer);
+        connectionProbeTimer = null;
+        lastConnectionRequestMs = 0L;
         if (IComPacketTypes.ControlPacket.getType(data) == 0x01) return;
         if (IComPacketTypes.StatusPacket.getAuthOK(data)
                 && IComPacketTypes.StatusPacket.getIsConnected(data)) {//令牌认证成功，且处于连接状态
@@ -142,11 +153,12 @@ public class ControlUdp extends IcomUdpBase {
             Log.e(TAG, String.format("onReceiveStatusPacket: Status packet 0x50: civRigPort:%d,audioRigPort:%d"
                     , civUdp.rigPort, audioUdp.rigPort));
             //todo 6100与icom有差异
-            civUdp.startAreYouThereTimer();//civ端口启动连接电台
-            audioUdp.startAreYouThereTimer();//audio端口启动连接电台
             if (civUdp.rigPort <= 0 || audioUdp.rigPort <= 0) {
                 if (onStreamEvents != null) onStreamEvents.OnTransportRejected("电台未返回有效的串口/音频端口");
+                return;
             }
+            civUdp.startAreYouThereTimer();//civ端口启动连接电台
+            audioUdp.startAreYouThereTimer();//audio端口启动连接电台
         } else {
             if (onStreamEvents != null) onStreamEvents.OnTransportRejected("电台拒绝传输会话（0x50）");
         }
@@ -158,22 +170,47 @@ public class ControlUdp extends IcomUdpBase {
      * @param data 0x40数据包
      */
     public void onReceiveTokenPacket(byte[] data) {
-        //看是不是续订令牌包
-        if (IComPacketTypes.TokenPacket.getRequestType(data) == IComPacketTypes.TOKEN_TYPE_RENEWAL
-                && IComPacketTypes.TokenPacket.getRequestReply(data) == 0x02
+        byte requestType = IComPacketTypes.TokenPacket.getRequestType(data);
+        byte requestReply = IComPacketTypes.TokenPacket.getRequestReply(data);
+        int response = IComPacketTypes.TokenPacket.getResponse(data);
+        Log.d(TAG, String.format("token response: requestType=0x%02x reply=0x%02x response=0x%08x", requestType, requestReply, response));
+        if ((requestType == IComPacketTypes.TOKEN_TYPE_RENEWAL || requestType == IComPacketTypes.TOKEN_TYPE_CONFIRM)
+                && requestReply == 0x02
                 && IComPacketTypes.ControlPacket.getType(data) != IComPacketTypes.CMD_RETRANSMIT) {
-            int response = IComPacketTypes.TokenPacket.getResponse(data);
             if (response == 0x0000) {//说明续订成功了
                 gotAuthOK = true;
-            } else if (response == 0xffffffff) {
+            } else if (IComPacketTypes.TokenPacket.shouldOpenTransport(data)) {
                 remoteId = IComPacketTypes.ControlPacket.getSentId(data);
                 localToken = IComPacketTypes.TokenPacket.getTokRequest(data);
                 rigToken = IComPacketTypes.TokenPacket.getToken(data);
-                sendConnectionRequest();//申请连接
+                requestTransportConnection();//申请连接。wfserver会在收到此请求后返回0x50。
             } else {
                 Log.e(TAG, "Token renewal failed,unknow response");
             }
         }
+    }
+
+    private synchronized void requestTransportConnection() {
+        long now = System.currentTimeMillis();
+        if (now - lastConnectionRequestMs < 1000L) return;
+        lastConnectionRequestMs = now;
+        Log.d(TAG, "request transport connection");
+        sendConnectionRequest();
+    }
+
+    private void scheduleConnectionProbe() {
+        stopTimer(connectionProbeTimer);
+        connectionProbeTimer = new Timer();
+        connectionProbeTimer.scheduleAtFixedRate(new TimerTask() {
+            private int attempts = 0;
+            @Override public void run() {
+                if (attempts++ >= 5) { cancel(); return; }
+                if (isAuthenticated && civUdp.rigPort <= 0) {
+                    Log.d(TAG, "connection probe: no 0x50, sending server-compatible connection info");
+                    requestTransportConnection();
+                }
+            }
+        }, 1200L, 1200L);
     }
 
     /**
@@ -198,11 +235,20 @@ public class ControlUdp extends IcomUdpBase {
      * 发送0x90数据包，向电台请求连接
      */
     public void sendConnectionRequest() {
-        sendTrackedPacket(IComPacketTypes.ConnInfoPacket.connectRequestPacket((short) 0
+        byte[] packet = IComPacketTypes.ConnInfoPacket.connectRequestPacket((short) 0
                 , localId, remoteId, (byte) 0x01, (byte) 0x03, nextInnerSeq(), localToken, rigToken
                 , rigMacAddress, rigName, userName, IComPacketTypes.AUDIO_SAMPLE_RATE
                 , civUdp.getLocalPort(), audioUdp.getLocalPort()
-                , IComPacketTypes.TX_BUFFER_SIZE));
+                , IComPacketTypes.TX_BUFFER_SIZE);
+        if (transportReplyId != null) System.arraycopy(transportReplyId, 0, packet, 0x20, 16);
+        if (gatewayMode) {
+            packet[0x72] = 0x10;
+            packet[0x73] = 0x04;
+            System.arraycopy(IComPacketTypes.intToByte(16000), 0, packet, 0x74, 4);
+            System.arraycopy(IComPacketTypes.intToByte(8000), 0, packet, 0x78, 4);
+            System.arraycopy(IComPacketTypes.intToByte(100), 0, packet, 0x84, 4);
+        }
+        sendTrackedPacket(packet);
     }
 
     /**
@@ -238,6 +284,9 @@ public class ControlUdp extends IcomUdpBase {
     public void closeAll() {
         stopTimer(tokenTimer);
         tokenTimer = null;
+        stopTimer(connectionProbeTimer);
+        connectionProbeTimer = null;
+        lastConnectionRequestMs = 0L;
         // HF Digital Modes: close the CI-V and audio streams first (each sends its close / disconnect before its socket
         // closes), then give the token back and disconnect the control stream - the order wfview uses. FT8CN closed the
         // control socket first and sent the CI-V close after its socket was shut, so the radio heard none of it.

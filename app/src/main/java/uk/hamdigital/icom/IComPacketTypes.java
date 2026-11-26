@@ -760,6 +760,16 @@ public class IComPacketTypes {
         public static int getToken(byte[] data) {
             return readIntData(data, 28);//0x1c
         }
+
+        /** Native radios use 0x05; wfserver-compatible gateways may use 0x02 for the same request. */
+        public static boolean shouldOpenTransport(byte[] data) {
+            if (data == null || data.length < 0x34) return false;
+            byte requestType = data[0x15];
+            byte requestReply = data[0x14];
+            return requestReply == 0x02
+                    && (requestType == 0x05 || requestType == 0x02)
+                    && getResponse(data) == 0xffffffff;
+        }
     }
 
 

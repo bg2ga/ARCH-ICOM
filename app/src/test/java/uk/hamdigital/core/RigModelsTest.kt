@@ -14,24 +14,46 @@ class RigModelsTest {
         assertTrue(RigModels.IC705.hasLan)
         assertTrue(RigModels.IC7300MK2.hasLan)
         assertTrue(RigModels.IC9700.hasLan)
+        assertTrue(RigModels.IC705.hasAtu)
+        assertTrue(RigModels.IC7300MK2.hasAtu)
+        assertFalse(RigModels.IC9700.hasAtu)
+        assertTrue(RigModels.IC7300.hasAtu)
+        assertTrue(RigModels.IC9700.hasSatelliteMode)
+        assertFalse(RigModels.IC7300MK2.hasSatelliteMode)
     }
 
-    @Test fun ic7300OriginalIsNotAdvertisedAsDirectLan() {
+    @Test fun ic7300OriginalIsSelectableOnlyForUsbOrExternalGateway() {
         assertFalse(RigModels.IC7300.hasLan)
-        assertTrue(RigModels.selectableNetwork.none { it.id == RigModels.IC7300.id })
+        assertTrue(RigModels.selectableNetwork.any { it.id == RigModels.IC7300.id })
+        assertEquals("IC-7300", RigModels.IC7300.displayName)
     }
 
     @Test fun ic9700IsTheDualReceiverProfile() {
         assertEquals(2, RigModels.IC9700.receivers)
         assertTrue(RigModels.IC9700.modeLabels.contains("DV"))
-        assertEquals(listOf("2m", "70cm", "23cm"), RigModels.IC9700.bandLabels)
+        assertEquals(listOf("2m", "70cm", "23cm/1.2G"), RigModels.IC9700.bandLabels)
+        assertTrue(RigModels.IC9700.modeLabels.contains("DD"))
+        assertEquals(144_000_000L, RigModels.IC9700.minHz)
     }
 
     @Test fun modelBandsAreModelSpecific() {
         assertEquals(15, BandPlan.presetsFor(RigModels.IC705).size)
         assertEquals(11, BandPlan.presetsFor(RigModels.IC7300MK2).size)
+        assertEquals(11, BandPlan.presetsFor(RigModels.IC7300).size)
         assertEquals(3, BandPlan.presetsFor(RigModels.IC9700).size)
-        assertTrue(BandPlan.presetsFor(RigModels.IC9700).all { it.label in setOf("2m", "70cm", "23cm") })
+        assertTrue(BandPlan.presetsFor(RigModels.IC9700).all { it.label in setOf("2m", "70cm", "23cm/1.2G") })
+    }
+
+    @Test fun receiveAndTransmitRangesAreSeparate() {
+        assertTrue(RigModels.IC705.canReceive(118_000_000L))
+        assertFalse(RigModels.IC705.canTransmit(118_000_000L))
+        assertTrue(RigModels.IC705.canTransmit(14_270_000L))
+        assertTrue(RigModels.IC9700.canReceive(1_260_000_000L))
+        assertFalse(RigModels.IC9700.canReceive(14_270_000L))
+        assertFalse(RigModels.IC9700.canTransmit(1_260_000_000L, "DD"))
+        assertFalse(RigModels.IC7300MK2.canTransmit(145_500_000L))
+        assertEquals(75f, RigModels.IC9700.maxPowerW(438_500_000L), 0.01f)
+        assertEquals(10f, RigModels.IC9700.maxPowerW(1_295_000_000L), 0.01f)
     }
 
     @Test fun civAddressDetectionFindsSupportedRadios() {

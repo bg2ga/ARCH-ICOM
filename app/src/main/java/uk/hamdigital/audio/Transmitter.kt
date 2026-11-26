@@ -43,6 +43,7 @@ object Transmitter {
         !uk.hamdigital.core.TxControl.licensed -> "请先在设置中确认发射许可提示"
         Ic705.state.value.link != RigState.Link.CONNECTED -> "IC-705 控制链路未连接，无法发射"
         !uk.hamdigital.rig.IcomNet.radioStateReady() -> "正在读取电台状态，请稍候"
+        !Ic705.model.value.canTransmit(Ic705.state.value.freqHz, Ic705.state.value.mode) -> "当前频率/模式不允许发射"
         Ic705.net -> if (uk.hamdigital.rig.IcomNet.txAudioReady()) null else "IC-705 音频通道尚未就绪"
         usbOutput(ctx) == null -> "未发现 IC-705 USB 声卡"
         else -> null

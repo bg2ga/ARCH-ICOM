@@ -34,6 +34,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)            // Android's part
+        uk.hamdigital.rig.IcomNet.allowAutoLogin()
         enableEdgeToEdge()                            // draw under the system bars (the screens pad)
         setContent { HamDigitalTheme {
             val screen by vm.screen.collectAsState()
@@ -157,13 +158,14 @@ class MainActivity : ComponentActivity() {
     private fun showExitConfirmation() {
         AlertDialog.Builder(this)
             .setTitle("退出 ARCH-ICOM")
-            .setMessage("退出后会停止后台助手并通知 IC-705 结束远程会话，但不会清除已保存的地址和密码。确定退出吗？")
+            .setMessage("退出后会停止后台助手并通知当前电台结束远程会话，但不会清除已保存的地址和密码。确定退出吗？")
             .setPositiveButton("退出") { _, _ -> finishRemoteApplication() }
             .setNegativeButton("取消", null)
             .show()
     }
 
     private fun finishRemoteApplication() {
+        uk.hamdigital.rig.IcomNet.suppressAutoLogin()
         ArchFloatingPttService.disableFromExit(this)
         uk.hamdigital.core.PttLock.lock()
         uk.hamdigital.audio.VoiceTx.stop()

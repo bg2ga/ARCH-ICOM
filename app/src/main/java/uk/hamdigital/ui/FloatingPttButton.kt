@@ -162,7 +162,7 @@ private fun VoicePttButton(
                                 start = {
                                     if (settings.txOk) start()
                                     else {
-                                        gate.ask { error = "已接受发射许可，请再次按住 PTT" }
+                                        gate.run { error = "已接受发射许可，请再次按住 PTT" }
                                         false
                                     }
                                 },

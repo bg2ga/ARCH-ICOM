@@ -82,9 +82,11 @@ internal val MAIN_MODES = listOf(
     MainModeChoice("USB", 0x01, false), MainModeChoice("LSB", 0x00, false),
     MainModeChoice("AM", 0x02, false), MainModeChoice("FM", 0x05, false),
     MainModeChoice("CW", 0x03, false), MainModeChoice("CW-R", 0x07, false),
-    MainModeChoice("RTTY", 0x04, false), MainModeChoice("WFM", 0x06, false),
-    MainModeChoice("USB-D", 0x01, true), MainModeChoice("LSB-D", 0x00, true),
+    MainModeChoice("RTTY", 0x04, false), MainModeChoice("RTTY-R", 0x08, false),
+    MainModeChoice("WFM", 0x06, false), MainModeChoice("USB-D", 0x01, true),
+    MainModeChoice("LSB-D", 0x00, true), MainModeChoice("AM-D", 0x02, true),
     MainModeChoice("FM-D", 0x05, true), MainModeChoice("DV", 0x17, false),
+    MainModeChoice("DD", 0x22, false),
 )
 private val STEP_OPTIONS = listOf(1 to "1 Hz", 10 to "10 Hz", 100 to "100 Hz", 1000 to "1000 Hz", 6250 to "6.25 KHz", 12500 to "12.5 KHz", 25000 to "25 KHz")
 private val CTCSS_TENTHS = listOf(670, 693, 719, 744, 770, 797, 825, 854, 885, 915, 948, 974, 1000, 1035, 1072, 1109, 1148, 1188, 1230, 1273, 1318, 1365, 1413, 1462, 1514, 1567, 1598, 1622, 1655, 1679, 1713, 1738, 1773, 1799, 1835, 1862, 1928, 1966, 1995, 2035, 2065, 2107, 2181, 2257, 2291, 2336, 2418, 2503, 2541)
@@ -94,7 +96,6 @@ fun ControlScreen(vm: MainViewModel) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val rig by Ic705.state.collectAsStateWithLifecycle()
     val model by Ic705.model.collectAsStateWithLifecycle()
-    val availableModes = remember(model) { MAIN_MODES.filter { it.label in model.modeLabels } }
     val bandPresets = remember(model) { BandPlan.presetsFor(model) }
     val wifiLogin by IcomNet.loginState.collectAsStateWithLifecycle()
     val rxChoice = if (wifiLogin) AudioChoice.WIFI else settings.audio
@@ -135,19 +136,24 @@ fun ControlScreen(vm: MainViewModel) {
     var frequencyEntryMode by remember { mutableStateOf<MainModeChoice?>(null) }
     var frequencyEntryError by rememberSaveable { mutableStateOf("") }
     var channelsShown by rememberSaveable { mutableIntStateOf(40) }
-    val modeA = rig.modeA.ifBlank { if (rig.selectedVfo == 0) rig.modeText else "" }
-    val modeB = rig.modeB.ifBlank { if (rig.selectedVfo == 1) rig.modeText else "" }
+    val modeA = rig.modeA.ifBlank { if (rig.selectedVfo == 0) rig.mode else "" }.let { if (it.isNotBlank() && rig.dataA) "$it-D" else it }
+    val modeB = rig.modeB.ifBlank { if (rig.selectedVfo == 1) rig.mode else "" }.let { if (it.isNotBlank() && rig.dataB) "$it-D" else it }
     var modeMenuVfo by rememberSaveable { mutableStateOf<Int?>(null) }
     var stepDialog by rememberSaveable { mutableStateOf(false) }
     var exitAsk by rememberSaveable { mutableStateOf(false) }
     var toneDialog by rememberSaveable { mutableStateOf(false) }
     var duplexDialog by rememberSaveable { mutableStateOf(false) }
+    var atuDialog by rememberSaveable { mutableStateOf(false) }
     var saveChannelDialog by rememberSaveable { mutableStateOf(false) }
     var powerOffAsk by rememberSaveable { mutableStateOf(false) }
+    val gatewayConnection = IcomNet.isGatewayConnection()
     var channelName by rememberSaveable { mutableStateOf("") }
     var meterMode by rememberSaveable { mutableIntStateOf(0) }
     val connected = rig.link == RigState.Link.CONNECTED
     val transmitting = rig.tx || rig.txRequested
+    val pttLocked by uk.hamdigital.core.PttLock.locked.collectAsStateWithLifecycle()
+    val atuTxGate = rememberTxGate(vm)
+    val atuAvailable = model.atuAvailable(rig.freqHz, rig.mode)
     val controlsEnabled = connected && IcomNet.radioStateReady() && !transmitting && !rig.vfoSwitching
     val aHz = rig.freqAHz.takeIf { it > 0 } ?: if (rig.selectedVfo == 0) rig.freqHz else 0L
     val bHz = rig.freqBHz.takeIf { it > 0 } ?: if (rig.selectedVfo == 1) rig.freqHz else 0L
@@ -157,6 +163,7 @@ fun ControlScreen(vm: MainViewModel) {
     val ctx = LocalContext.current
 
     fun finishRemoteApp() {
+        IcomNet.suppressAutoLogin()
         uk.hamdigital.ArchFloatingPttService.disableFromExit(ctx)
         uk.hamdigital.core.PttLock.lock()
         uk.hamdigital.audio.VoiceTx.stop()
@@ -175,12 +182,20 @@ fun ControlScreen(vm: MainViewModel) {
     fun stepFrequency(direction: Int) {
         if (!controlsEnabled || rig.freqHz <= 0) return
         val next = (rig.freqHz + direction.toLong() * settings.frequencyStepHz).coerceIn(model.minHz, model.maxHz)
+        if (!model.canReceive(next)) return
         Ic705.setFrequency(next)
     }
     LaunchedEffect(transmitting) { if (transmitting) modeMenuVfo = null }
     LaunchedEffect(rig.selectedVfo, rig.link, spectrumLocked) { spectrumPreviewHz = null }
 
     fun selectVfo(vfo: Int) { if (controlsEnabled && rig.selectedVfo != vfo) if (vfo == 0) Ic705.selectVfoA() else Ic705.selectVfoB() }
+    fun modesForVfo(vfo: Int): List<MainModeChoice> {
+        val hz = if (vfo == 0) rig.freqAHz.takeIf { it > 0 } ?: rig.freqHz else rig.freqBHz.takeIf { it > 0 } ?: rig.freqHz
+        return MAIN_MODES.filter {
+            it.label in model.modeLabels &&
+                (it.label != "DD" || (model.id == RigModels.IC9700.id && hz in 1_240_000_000L..1_300_000_000L))
+        }
+    }
     fun applyMainMode(vfo: Int, choice: MainModeChoice) {
         if (!controlsEnabled) return
         Ic705.setChannelModeForVfo(vfo, choice.code, choice.data)
@@ -196,7 +211,7 @@ fun ControlScreen(vm: MainViewModel) {
         modeMenuVfo = null
         frequencyEntryText = ""
         frequencyEntryError = ""
-        frequencyEntryMode = availableModes.firstOrNull { it.label == if (vfo == 0) modeA else modeB }
+        frequencyEntryMode = modesForVfo(vfo).firstOrNull { it.label == if (vfo == 0) modeA else modeB }
         frequencyEntryVfo = vfo
     }
 
@@ -219,7 +234,7 @@ fun ControlScreen(vm: MainViewModel) {
     fun submitFrequencyEntry() {
         val vfo = frequencyEntryVfo ?: return
         val hz = frequencyEntryText.toDoubleOrNull()?.times(1_000_000.0)?.toLong()
-        if (hz == null || hz !in model.minHz..model.maxHz) {
+        if (hz == null || !model.canReceive(hz)) {
             frequencyEntryError = "请输入有效频率，例如 14.270"
             return
         }
@@ -296,7 +311,7 @@ fun ControlScreen(vm: MainViewModel) {
     if (powerOffAsk) AlertDialog(
         onDismissRequest = { powerOffAsk = false },
         title = { uk.hamdigital.ui.Text("软关机") },
-        text = { uk.hamdigital.ui.Text("确定要让 IC-705 软关机吗？关机后当前远程会话会断开。") },
+        text = { uk.hamdigital.ui.Text("确定要让当前电台软关机吗？关机后远程会话会断开。") },
         confirmButton = { TextButton({ powerOffAsk = false; Thread({ IcomNet.powerOff() }, "arch-power-off").start() }) { uk.hamdigital.ui.Text("关机", color = Pal.Red) } },
         dismissButton = { TextButton({ powerOffAsk = false }) { uk.hamdigital.ui.Text("取消") } },
     )
@@ -325,11 +340,17 @@ fun ControlScreen(vm: MainViewModel) {
         onApply = { mode, offset -> Ic705.setSplit(mode); if (offset > 0) Ic705.setOffsetHz(offset) },
         onDismiss = { duplexDialog = false },
     )
+    if (atuDialog) AtuControlDialog(
+        rig = rig,
+        enabled = controlsEnabled && atuAvailable && !pttLocked,
+        onTune = { atuTxGate.run { Ic705.tuneAtu() } },
+        onDismiss = { atuDialog = false },
+    )
 
     if (exitAsk) AlertDialog(
         onDismissRequest = { exitAsk = false },
         title = { uk.hamdigital.ui.Text("退出 ARCH-ICOM") },
-        text = { uk.hamdigital.ui.Text("退出后会停止后台助手并通知 IC-705 结束远程会话，但不会清除已保存的地址和密码。确定退出吗？") },
+        text = { uk.hamdigital.ui.Text(if (gatewayConnection) "退出后会停止后台助手并释放网关远程会话，但不会向 IC-7300 发送软关机或电台退出指令，也不会清除已保存的地址和密码。确定退出吗？" else "退出后会停止后台助手并通知当前电台结束远程会话，但不会清除已保存的地址和密码。确定退出吗？") },
         confirmButton = { TextButton({ exitAsk = false; finishRemoteApp() }) { uk.hamdigital.ui.Text("退出", color = Pal.Red) } },
         dismissButton = { TextButton({ exitAsk = false }) { uk.hamdigital.ui.Text("取消") } },
     )
@@ -339,7 +360,7 @@ fun ControlScreen(vm: MainViewModel) {
             onDismissRequest = { modeMenuVfo = null },
             title = { uk.hamdigital.ui.Text(if (vfo == 0) "VFO A 模式" else "VFO B 模式") },
             text = {
-                ChoiceGrid(availableModes.map { choice ->
+                ChoiceGrid(modesForVfo(vfo).map { choice ->
                     ControlChoice(choice.label, if (vfo == 0) modeA == choice.label else modeB == choice.label) {
                         applyMainMode(vfo, choice)
                     }
@@ -355,7 +376,7 @@ fun ControlScreen(vm: MainViewModel) {
             currentHz = if (vfo == 0) displayAHz else displayBHz,
             currentMode = if (vfo == 0) modeA else modeB,
             model = model,
-            modes = availableModes,
+            modes = modesForVfo(frequencyEntryVfo ?: rig.selectedVfo),
             value = frequencyEntryText,
             selectedMode = frequencyEntryMode,
             error = frequencyEntryError,
@@ -367,11 +388,13 @@ fun ControlScreen(vm: MainViewModel) {
         )
     }
 
-    ModeFrame("ARCH-ICOM", { vm.back() }, showBack = false, actions = {
-        val powerColor = if (connected) Pal.Green else Pal.Red
-        ArchPressable(onClick = { if (connected) powerOffAsk = true else vm.show(Screen.Connect) }, modifier = Modifier.size(38.dp), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(38.dp).clip(CircleShape).background(powerColor.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.PowerSettingsNew, if (connected) "软关机" else "软开机", tint = powerColor, modifier = Modifier.size(20.dp))
+    ModeFrame("ARCH-ICOM", { vm.back() }, showBack = false, titleBadge = model.displayName, actions = {
+        if (!gatewayConnection) {
+            val powerColor = if (connected) Pal.Green else Pal.Red
+            ArchPressable(onClick = { if (connected) powerOffAsk = true else vm.show(Screen.Connect) }, modifier = Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(38.dp).clip(CircleShape).background(powerColor.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.PowerSettingsNew, if (connected) "软关机" else "软开机", tint = powerColor, modifier = Modifier.size(20.dp))
+                }
             }
         }
         ArchNavAction("设置") { vm.show(Screen.SettingsPage) }
@@ -389,7 +412,7 @@ fun ControlScreen(vm: MainViewModel) {
                 Column {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         uk.hamdigital.ui.Text(
-                            if (connected) "${model.displayName} · 已连接 · 延迟 ${if (latency >= 0) "$latency ms" else "—"} · 丢包 ${"%.1f".format(lossPercent)}%" else "${model.displayName} · 等待连接",
+                            if (connected) "已连接 · 延迟 ${if (latency >= 0) "$latency ms" else "—"} · 丢包 ${"%.1f".format(lossPercent)}%" else "等待连接",
                             color = if (connected) Pal.Green else Pal.Amber,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -417,7 +440,7 @@ fun ControlScreen(vm: MainViewModel) {
                         if (model.receivers > 1) uk.hamdigital.ui.Text(if (rig.dualWatch == 1) "双频接收" else "双频待机", color = if (rig.dualWatch == 1) Pal.Green else Pal.Muted, fontSize = 10.sp)
                         val topMeterRaw = if (transmitting) rig.powerMeter else rig.sMeter
                         val topMeterMode = if (transmitting) 1 else 0
-                        if (topMeterRaw >= 0) uk.hamdigital.ui.Text(meterText(topMeterRaw, topMeterMode, model), color = if (!transmitting && topMeterRaw > 120) Pal.Red else Pal.Text2, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                        if (topMeterRaw >= 0) uk.hamdigital.ui.Text(meterText(topMeterRaw, topMeterMode, model, rig.freqHz), color = if (!transmitting && topMeterRaw > 120) Pal.Red else Pal.Text2, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
                         if (rig.swrMeter >= 0) {
                             val swr = interpolate(rig.swrMeter, listOf(0 to 1f, 48 to 1.5f, 80 to 2f, 120 to 3f, 240 to 6f))
                             uk.hamdigital.ui.Text("SWR %.1f".format(swr), color = if (swr >= 2f) Pal.Red else if (swr >= 1.5f) Pal.Amber else Pal.Text2, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
@@ -433,7 +456,7 @@ fun ControlScreen(vm: MainViewModel) {
                         )
                     }
                     Spacer(Modifier.height(3.dp))
-                    MeterPanel(rig, displayedMeterMode, model, Modifier.fillMaxWidth())
+                    MeterPanel(rig, displayedMeterMode, model, rig.freqHz, Modifier.fillMaxWidth())
                     MeterSelector(displayedMeterMode) { meterMode = it }
                     IcomScopePanel(
                         Modifier.fillMaxWidth().height(180.dp).padding(top = 3.dp),
@@ -464,7 +487,7 @@ fun ControlScreen(vm: MainViewModel) {
                         },
                     )
                     QuickFunctionRow(rig, controlsEnabled, model)
-                    AdvancedFunctionRow(rig, controlsEnabled, onTone = { toneDialog = true }, onDuplex = { duplexDialog = true })
+                    AdvancedFunctionRow(rig, controlsEnabled, model, onTone = { toneDialog = true }, onDuplex = { duplexDialog = true }, onAtu = { atuDialog = true })
                 }
             }
 
@@ -649,7 +672,7 @@ internal fun FrequencyEntryDialog(
 ) {
     val visibleModes = modes
     val enteredHz = value.toDoubleOrNull()?.times(1_000_000.0)?.toLong()
-    val valid = enteredHz != null && enteredHz in model.minHz..model.maxHz
+    val valid = enteredHz != null && model.canReceive(enteredHz)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -830,7 +853,7 @@ private fun ControlChoiceCell(item: ControlChoice, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun MeterPanel(rig: RigState, mode: Int, model: RigModel, modifier: Modifier = Modifier) {
+private fun MeterPanel(rig: RigState, mode: Int, model: RigModel, hz: Long, modifier: Modifier = Modifier) {
     val raw = meterRaw(rig, mode)
     val level = when {
         raw < 0 -> 0f
@@ -842,7 +865,7 @@ private fun MeterPanel(rig: RigState, mode: Int, model: RigModel, modifier: Modi
     Column(modifier) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             uk.hamdigital.ui.Text(meterName(mode), color = if (mode == 0) Pal.IcomBlueBright else Pal.Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            uk.hamdigital.ui.Text(meterText(raw, mode, model), color = valueColor, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+            uk.hamdigital.ui.Text(meterText(raw, mode, model, hz), color = valueColor, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
         }
         Canvas(Modifier.fillMaxWidth().height(10.dp).padding(top = 2.dp)) {
             val segments = 30
@@ -879,55 +902,118 @@ private fun MeterPanel(rig: RigState, mode: Int, model: RigModel, modifier: Modi
                     }
                 }
             } else {
-                uk.hamdigital.ui.Text(meterScale(mode, model), color = Pal.Muted, fontSize = 7.sp, modifier = Modifier.weight(1f))
+                uk.hamdigital.ui.Text(meterScale(mode, model, hz), color = Pal.Muted, fontSize = 7.sp, modifier = Modifier.weight(1f))
             }
         }
     }
 }
 
 @Composable
-private fun AdvancedFunctionRow(rig: RigState, enabled: Boolean, onTone: () -> Unit, onDuplex: () -> Unit) {
+private fun AdvancedFunctionRow(rig: RigState, enabled: Boolean, model: RigModel, onTone: () -> Unit, onDuplex: () -> Unit, onAtu: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         val notchLabel = when { rig.manualNotch == 1 -> "MN"; rig.autoNotch == 1 -> "AN"; else -> "NOTCH" }
-        QuickCell(notchLabel, rig.autoNotch == 1 || rig.manualNotch == 1, enabled && supportsNotch(rig), Modifier.weight(1f)) {
+        QuickCell(notchLabel, rig.autoNotch == 1 || rig.manualNotch == 1, enabled && supportsNotch(rig, model), Modifier.weight(1f)) {
             when {
                 rig.manualNotch == 1 -> Ic705.setManualNotch(false)
-                rig.autoNotch == 1 -> { Ic705.setAutoNotch(false); Ic705.setManualNotch(true) }
+                rig.autoNotch == 1 -> {
+                    Ic705.setAutoNotch(false)
+                    if (supportsManualNotch(rig)) Ic705.setManualNotch(true)
+                }
                 else -> Ic705.setAutoNotch(true)
             }
         }
-        QuickCell(if (rig.split == 0x01) "SPLIT ON" else "SPLIT", rig.split == 0x01, enabled && supportsSplit(rig), Modifier.weight(1f)) {
+        QuickCell(if (rig.split == 0x01) "SPLIT ON" else "SPLIT", rig.split == 0x01, enabled && supportsSplit(rig, model), Modifier.weight(1f)) {
             Ic705.setSplit(if (rig.split == 0x01) 0 else 0x01)
         }
-        QuickCell(toneLabel(rig), rig.toneMode > 0, enabled && supportsTone(rig), Modifier.weight(1f), onClick = onTone)
-        QuickCell(if (supportsTbw(rig) && rig.tbw >= 0) "TBW${rig.tbw}" else "TBW", supportsTbw(rig) && rig.tbw >= 0, enabled && supportsTbw(rig), Modifier.weight(1f)) {
+        QuickCell(toneLabel(rig), rig.toneMode > 0, enabled && supportsTone(rig, model), Modifier.weight(1f), onClick = onTone)
+        QuickCell(if (supportsTbw(rig, model) && rig.tbw >= 0) "TBW${rig.tbw}" else "TBW", supportsTbw(rig, model) && rig.tbw >= 0, enabled && supportsTbw(rig, model), Modifier.weight(1f)) {
             Ic705.setTbw(if (rig.tbw in 0..1) rig.tbw + 1 else 0)
         }
-        QuickCell(duplexLabel(rig), rig.split == 0x11 || rig.split == 0x12, enabled && supportsDup(rig), Modifier.weight(1f), onClick = {
+        QuickCell(duplexLabel(rig), rig.split == 0x11 || rig.split == 0x12, enabled && supportsDup(rig, model), Modifier.weight(1f), onClick = {
             val next = when (rig.split) { 0 -> 0x11; 0x11 -> 0x12; else -> 0 }
             Ic705.setSplit(next)
             if (next != 0 && rig.offsetHz <= 0) Ic705.setOffsetHz(defaultOffset(rig.freqHz))
         }, onLongClick = onDuplex)
-        QuickCell(if (rig.compressor == 1) "COMP ON" else "COMP", rig.compressor == 1, enabled && supportsComp(rig), Modifier.weight(1f)) {
+        QuickCell(if (rig.compressor == 1) "COMP ON" else "COMP", rig.compressor == 1, enabled && supportsComp(rig, model), Modifier.weight(1f)) {
             Ic705.setCompressor(rig.compressor != 1)
         }
-        QuickCell(if (rig.monitor == 1) "MONI ON" else "MONI", rig.monitor == 1, enabled && supportsMoni(rig), Modifier.weight(1f)) {
+        QuickCell(if (rig.monitor == 1) "MONI ON" else "MONI", rig.monitor == 1, enabled && supportsMoni(rig, model), Modifier.weight(1f)) {
             Ic705.setMonitor(rig.monitor != 1)
         }
+        if (model.atuAvailable(rig.freqHz, rig.mode)) {
+            val prefix = if (model.id == RigModels.IC705.id) "AH-705" else "ATU"
+            val label = when (rig.atu) { 2 -> "$prefix 调谐"; 1 -> "$prefix ON"; else -> prefix }
+            QuickCell(label, rig.atu > 0, enabled, Modifier.weight(1f), onClick = onAtu)
+        }
+        if (model.hasSatelliteMode) {
+            QuickCell(if (rig.satelliteMode == 1) "SAT ON" else "SAT", rig.satelliteMode == 1, enabled, Modifier.weight(1f)) {
+                Ic705.setSatelliteMode(rig.satelliteMode != 1)
+            }
+            QuickCell(if (rig.scopeReceiver == 1) "频谱SUB" else "频谱MAIN", rig.scopeReceiver == 1, enabled, Modifier.weight(1f)) {
+                Ic705.setScopeReceiver(rig.scopeReceiver != 1)
+            }
+            if (model.hasIpPlus) QuickCell(if (rig.ipPlus == 1) "IP+ ON" else "IP+", rig.ipPlus == 1, enabled, Modifier.weight(1f)) {
+                Ic705.setIpPlus(rig.ipPlus != 1)
+            }
+        }
     }
+}
+
+@Composable
+private fun AtuControlDialog(rig: RigState, enabled: Boolean, onTune: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { uk.hamdigital.ui.Text("天调 ATU") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                uk.hamdigital.ui.Text(
+                    when (rig.atu) {
+                        1 -> "当前：天调已开启"
+                        2 -> "当前：正在调谐"
+                        else -> "当前：天调关闭"
+                    },
+                    color = if (rig.atu > 0) Pal.Green else Pal.Text2,
+                    fontSize = 12.sp,
+                )
+                OutlinedButton({ Ic705.setAtu(false); onDismiss() }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+                    uk.hamdigital.ui.Text("关闭天调")
+                }
+                OutlinedButton({ Ic705.setAtu(true); onDismiss() }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+                    uk.hamdigital.ui.Text("开启天调")
+                }
+                Button(
+                    onClick = { onTune(); onDismiss() },
+                    enabled = enabled && rig.atu != 2,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Pal.Amber),
+                ) {
+                    uk.hamdigital.ui.Text("开始调谐", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+                uk.hamdigital.ui.Text("调谐前请连接天线或假负载。调谐会短暂发射，请确认频率和功率设置。", color = Pal.Amber, fontSize = 10.sp, lineHeight = 15.sp)
+            }
+        },
+        confirmButton = { TextButton(onDismiss) { uk.hamdigital.ui.Text("关闭") } },
+    )
 }
 
 private fun toneLabel(rig: RigState): String = when (rig.toneMode) { 1 -> "TONE"; 2 -> "TSQL"; 3 -> "DTCS"; else -> "TONE" }
 private fun duplexLabel(rig: RigState): String = when (rig.split) { 0x11 -> "DUP-"; 0x12 -> "DUP+"; else -> "DUP" }
 private fun defaultOffset(hz: Long): Long = if (hz in 118_000_000L..174_000_000L || hz in 400_000_000L..470_000_000L) 600_000L else 5_000_000L
-private fun supportsNotch(rig: RigState) = rig.mode.isNotBlank() && !rig.mode.startsWith("FM") && rig.mode != "WFM" && rig.mode != "DV"
-private fun supportsSplit(rig: RigState) = rig.mode.isNotBlank() && rig.mode != "WFM" && rig.mode != "DV"
-private fun supportsTone(rig: RigState) = rig.mode == "FM"
-private fun supportsTbw(rig: RigState) = rig.mode == "USB" || rig.mode == "LSB"
+private fun supportsNotch(rig: RigState, model: RigModel) = model.hasNotch && supportsAutoNotch(rig)
+private fun supportsAutoNotch(rig: RigState) = rig.mode in setOf("USB", "LSB", "AM", "FM")
+private fun supportsManualNotch(rig: RigState) = rig.mode in setOf("USB", "LSB", "AM", "CW", "CW-R", "RTTY", "RTTY-R")
+private fun supportsSplit(rig: RigState, model: RigModel) = model.hasVfoB && rig.mode.isNotBlank() && rig.mode !in setOf("WFM", "DV", "DD")
+private fun supportsTone(rig: RigState, model: RigModel) = model.hasTone && rig.mode == "FM"
+private fun supportsTbw(rig: RigState, model: RigModel) = model.hasTbw && !rig.data && (rig.mode == "USB" || rig.mode == "LSB")
 private fun supportsNb(rig: RigState) = rig.mode.isNotBlank() && !rig.mode.startsWith("FM") && rig.mode != "WFM" && rig.mode != "DV"
-private fun supportsDup(rig: RigState) = rig.mode == "FM"
-private fun supportsComp(rig: RigState) = rig.mode.isNotBlank() && rig.mode != "WFM" && rig.mode != "DV"
-private fun supportsMoni(rig: RigState) = rig.mode.isNotBlank() && rig.mode != "WFM" && rig.mode != "DV"
+private fun supportsDup(rig: RigState, model: RigModel) = model.hasDuplex && rig.mode == "FM"
+private fun supportsComp(rig: RigState, model: RigModel) = model.hasCompressor && !rig.data && (rig.mode == "USB" || rig.mode == "LSB")
+private fun supportsMoni(rig: RigState, model: RigModel) = model.hasMonitor && !rig.data && rig.mode in setOf("USB", "LSB", "AM", "CW", "CW-R", "RTTY", "RTTY-R", "FM")
+private fun supportsFilter(rig: RigState) = rig.mode.isNotBlank() && rig.mode != "DV" && rig.mode != "DD" && rig.mode != "WFM"
+private fun supportsPreamp(rig: RigState, model: RigModel) = model.id != RigModels.IC9700.id || rig.mode != "DD"
+private fun supportsAtt(rig: RigState, model: RigModel) = model.id != RigModels.IC705.id || rig.freqHz <= 54_000_000L
+private fun supportsAgc(rig: RigState) = rig.mode in setOf("USB", "LSB", "AM", "CW", "CW-R", "RTTY", "RTTY-R")
+private fun supportsNr(rig: RigState, model: RigModel) = model.hasNoiseReduction && rig.mode !in setOf("WFM", "DV", "DD")
 
 @Composable
 private fun ToneControlDialog(
@@ -1026,27 +1112,33 @@ private fun stepLabelLong(hz: Long): String = if (hz % 1_000_000L == 0L) "${hz /
 @Composable
 private fun QuickFunctionRow(rig: RigState, enabled: Boolean, model: RigModel) {
     Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        QuickCell("PRE${when (rig.preamp) { 0 -> "关"; 1 -> "1"; 2 -> "2"; else -> "—" }}", rig.preamp > 0, enabled, Modifier.weight(1f)) {
+        QuickCell("PRE${when (rig.preamp) { 0 -> "关"; 1 -> "1"; 2 -> "2"; else -> "—" }}", rig.preamp > 0, enabled && supportsPreamp(rig, model), Modifier.weight(1f)) {
             Ic705.setPreamp(if (rig.preamp in 1..2) (rig.preamp + 1) % 3 else 1)
         }
-        QuickCell(if (rig.att == 20) "ATT20" else "ATT", rig.att == 20, enabled, Modifier.weight(1f)) {
+        QuickCell(if (rig.att == 20) "ATT20" else "ATT", rig.att == 20, enabled && supportsAtt(rig, model), Modifier.weight(1f)) {
             Ic705.setAttenuator(if (rig.att == 20) 0 else 20)
         }
-        QuickCell("AGC${when (rig.agc) { 1 -> "快"; 2 -> "中"; 3 -> "慢"; else -> "—" }}", rig.agc > 0, enabled, Modifier.weight(1f)) {
+        QuickCell("AGC${when (rig.agc) { 1 -> "快"; 2 -> "中"; 3 -> "慢"; else -> "—" }}", rig.agc > 0, enabled && supportsAgc(rig), Modifier.weight(1f)) {
             Ic705.setAgc(if (rig.agc in 1..2) rig.agc + 1 else 1)
         }
         QuickCell("NB", rig.nb == 1, enabled && supportsNb(rig), Modifier.weight(1f)) { Ic705.setNoiseBlanker(rig.nb != 1) }
         val nrCurrent = if (rig.nr > 0 && rig.nrLevel > 0) nrValue(rig.nrLevel) else 0
-        QuickCell("NR$nrCurrent", rig.nr == 1, enabled, Modifier.weight(1f), onClick = {
+        QuickCell("NR$nrCurrent", rig.nr == 1, enabled && supportsNr(rig, model), Modifier.weight(1f), onClick = {
             Ic705.setNrLevel(rawFromNr((nrCurrent + 1) % 10))
         }, onLongClick = { Ic705.setNrLevel(0) })
         QuickCell("VFO A/B", false, enabled, Modifier.weight(1f)) { Ic705.toggleVfo() }
-        if (model.receivers > 1) QuickCell(if (rig.dualWatch == 1) "双频开" else "双频关", rig.dualWatch == 1, enabled, Modifier.weight(1f)) {
-            Ic705.setDualWatch(rig.dualWatch != 1)
+        if (model.hasDualWatch || model.receivers > 1) {
+            QuickCell(if (rig.dualWatch == 1) "双频开" else "双频关", rig.dualWatch == 1, enabled, Modifier.weight(1f)) {
+                Ic705.setDualWatch(rig.dualWatch != 1)
+            }
+            QuickCell(if (rig.mainSub == 1) "SUB" else "MAIN", rig.mainSub == 1, enabled, Modifier.weight(1f)) {
+                Ic705.selectMainReceiver(rig.mainSub != 1)
+            }
         }
-        val filterAvailable = rig.mode.isNotEmpty() && !rig.mode.startsWith("FM") && rig.mode != "DV"
-        QuickCell(if (filterAvailable && rig.filter > 0) "FIL${rig.filter}" else "FIL", filterAvailable && rig.filter > 0, enabled && filterAvailable, Modifier.weight(1f)) {
-            Ic705.setFilter(if (rig.filter in 1..2) rig.filter + 1 else 1)
+        if (supportsFilter(rig)) {
+            QuickCell(if (rig.filter > 0) "FIL${rig.filter}" else "FIL", rig.filter > 0, enabled, Modifier.weight(1f)) {
+                Ic705.setFilter(if (rig.filter in 1..2) rig.filter + 1 else 1)
+            }
         }
     }
 }
@@ -1104,9 +1196,9 @@ private fun meterName(mode: Int): String = when (mode) {
     else -> "S 信号"
 }
 
-private fun meterScale(mode: Int, model: RigModel): String = when (mode) {
+private fun meterScale(mode: Int, model: RigModel, hz: Long): String = when (mode) {
     0 -> "S0    S3    S5    S9    +60"
-    1 -> "0 W            ${model.powerMeterMaxW.toInt()} W"
+    1 -> "0 W            ${model.maxPowerW(hz).toInt()} W"
     2 -> "1.0            6.0"
     3 -> "0%             100%"
     4 -> "0 dB           ${model.compMeterMaxDb.toInt()} dB"
@@ -1115,12 +1207,18 @@ private fun meterScale(mode: Int, model: RigModel): String = when (mode) {
     else -> "S1    S5    S9    +64"
 }
 
-private fun meterText(raw: Int, mode: Int, model: RigModel): String {
+private fun meterText(raw: Int, mode: Int, model: RigModel, hz: Long): String {
     if (raw < 0) return "—"
-    val powerPoints = if (model.id == RigModels.IC705.id) {
-        listOf(0 to 0f, 21 to .5f, 43 to 1f, 65 to 1.5f, 83 to 2f, 95 to 2.5f, 105 to 3f, 114 to 3.5f, 124 to 4f, 143 to 5f, 183 to 7.5f, 213 to 10f, 255 to 12f)
-    } else {
-        listOf(0 to 0f, 21 to 5f, 43 to 10f, 65 to 15f, 83 to 20f, 95 to 25f, 105 to 30f, 114 to 35f, 124 to 40f, 143 to 50f, 183 to 75f, 213 to 100f, 255 to 120f)
+    val maxPower = model.maxPowerW(hz)
+    val powerPoints = when {
+        model.id == RigModels.IC705.id ->
+            listOf(0 to 0f, 21 to .5f, 43 to 1f, 65 to 1.5f, 83 to 2f, 95 to 2.5f, 105 to 3f, 114 to 3.5f, 124 to 4f, 143 to 5f, 183 to 7.5f, 213 to 10f, 255 to 12f)
+        model.id == RigModels.IC9700.id && hz >= 1_240_000_000L ->
+            listOf(0 to 0f, 255 to 10f)
+        model.id == RigModels.IC9700.id && hz >= 430_000_000L ->
+            listOf(0 to 0f, 183 to 75f, 255 to 75f)
+        else ->
+            listOf(0 to 0f, 21 to 5f, 43 to 10f, 65 to 15f, 83 to 20f, 95 to 25f, 105 to 30f, 114 to 35f, 124 to 40f, 143 to 50f, 183 to 75f, 213 to 100f, 255 to 120f)
     }
     return when (mode) {
         0 -> when {
@@ -1129,7 +1227,7 @@ private fun meterText(raw: Int, mode: Int, model: RigModel): String {
             raw == 120 -> "S9"
             else -> "S9+${((raw - 120) * 64 / 121).coerceAtLeast(1)}"
         }
-        1 -> "%.1f W".format(interpolate(raw, powerPoints))
+        1 -> "%.1f W".format(interpolate(raw, powerPoints).coerceAtMost(maxPower))
         2 -> "%.1f".format(interpolate(raw, listOf(0 to 1f, 48 to 1.5f, 80 to 2f, 120 to 3f, 240 to 6f)))
         3 -> "%.1f".format(interpolate(raw, listOf(0 to 0f, 120 to 1f, 255 to 2f)))
         4 -> "%.1f dB".format(interpolate(raw, listOf(0 to 0f, 130 to 15f, 241 to model.compMeterMaxDb)))
@@ -1247,7 +1345,7 @@ private fun bandLabel(hz: Long): String = BandPlan.labelFor(hz)
 private fun currentModeCode(s: RigState): Int = when (s.mode) {
     "LSB" -> 0x00; "USB" -> 0x01; "AM" -> 0x02; "CW" -> 0x03; "RTTY" -> 0x04
     "FM" -> 0x05; "WFM" -> 0x06; "CW-R" -> 0x07; "RTTY-R" -> 0x08; "DV" -> 0x17
-    else -> 0x01
+    "DD" -> 0x22; else -> 0x01
 }
 
 internal fun parseChannels(raw: String): List<SavedChannel> = raw.lineSequence().mapNotNull { line ->

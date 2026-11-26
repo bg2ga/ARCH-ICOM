@@ -136,7 +136,7 @@ public class IcomUdpClient {
         if (activated && closed) throw new SocketException("IcomUdpClient is closed");
         if (activated) {
             try {
-                sendSocket = new DatagramSocket();
+                sendSocket = localPort != -1 ? new DatagramSocket(null) : new DatagramSocket();
                 sendSocket.setReuseAddress(true);
                 if (localPort != -1) sendSocket.bind(new InetSocketAddress(localPort));
                 if (preferredNetwork != null) preferredNetwork.bindSocket(sendSocket);

@@ -17,6 +17,7 @@ data class RadioProfile(
     val controlPort: Int = 50001,
     val serialPort: Int = 50002,
     val audioPort: Int = 50003,
+    val gatewayComPort: Int = 3,
     val useDefaultPorts: Boolean = true,
 ) {
     fun displayName(): String = name.ifBlank { address.ifBlank { "IC-705" } }
@@ -62,6 +63,7 @@ object RadioProfiles {
                     controlPort = item.optInt("control", 50001),
                     serialPort = item.optInt("serial", 50002),
                     audioPort = item.optInt("audio", 50003),
+                    gatewayComPort = item.optInt("gatewayCom", 3).coerceIn(1, 255),
                     useDefaultPorts = item.optBoolean("defaults", true),
                 )
             }
@@ -81,10 +83,25 @@ object RadioProfiles {
             Log.e("RadioProfiles", "refusing to rewrite profiles because another password cannot be decrypted")
             return false
         }
+        if (profile.id in snapshot.unreadableIds) {
+            Log.e("RadioProfiles", "refusing to overwrite a profile whose password cannot be decrypted")
+            return false
+        }
         val list = snapshot.profiles.toMutableList()
         val index = list.indexOfFirst { it.id == profile.id }
-        if (index >= 0) list[index] = profile else list.add(0, profile)
-        return write(ctx, list, profile.id)
+        val safe = if (index >= 0 && profile.password.isBlank()) profile.copy(password = list[index].password) else profile
+        if (index >= 0) list[index] = safe else list.add(0, safe)
+        return write(ctx, list, safe.id)
+    }
+
+    fun rename(ctx: Context, id: String, name: String): Boolean {
+        val snapshot = loadSnapshot(ctx)
+        if (snapshot.loadFailed || id in snapshot.unreadableIds) return false
+        val index = snapshot.profiles.indexOfFirst { it.id == id }
+        if (index < 0) return false
+        val list = snapshot.profiles.toMutableList()
+        list[index] = list[index].copy(name = name.trim().ifBlank { list[index].address })
+        return write(ctx, list, activeId(ctx))
     }
 
     fun delete(ctx: Context, id: String): Boolean {
@@ -136,6 +153,7 @@ object RadioProfiles {
                 put("control", item.controlPort)
                 put("serial", item.serialPort)
                 put("audio", item.audioPort)
+                put("gatewayCom", item.gatewayComPort)
                 put("defaults", item.useDefaultPorts)
             })
         }
@@ -177,6 +195,7 @@ object RadioProfiles {
                 controlPort = item.optInt("control", 50001),
                 serialPort = item.optInt("serial", 50002),
                 audioPort = item.optInt("audio", 50003),
+                gatewayComPort = item.optInt("gatewayCom", 3).coerceIn(1, 255),
                 useDefaultPorts = item.optBoolean("defaults", true),
             )
         }
@@ -185,7 +204,7 @@ object RadioProfiles {
             clean.put(JSONObject().apply {
                 put("id", item.id); put("name", item.name); put("address", item.address); put("user", item.user)
                 put("model", item.model); put("control", item.controlPort); put("serial", item.serialPort); put("audio", item.audioPort)
-                put("defaults", item.useDefaultPorts)
+                put("gatewayCom", item.gatewayComPort); put("defaults", item.useDefaultPorts)
             })
         }
         val written = prefs.edit().putString(KEY_LIST, clean.toString()).putString(KEY_LIST_V2, clean.toString())
@@ -198,5 +217,5 @@ object RadioProfiles {
 fun RadioProfile.applyTo(s: Settings): Settings = s.copy(
     wifiIp = address, wifiUser = user, wifiPass = "",
     rigModel = model, wifiPort = controlPort, wifiCivPort = serialPort, wifiAudioPort = audioPort,
-    useDefaultPorts = useDefaultPorts, audio = AudioChoice.WIFI,
+    useDefaultPorts = useDefaultPorts, gatewayComPort = gatewayComPort, audio = AudioChoice.WIFI,
 )

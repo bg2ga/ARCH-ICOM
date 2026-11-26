@@ -49,11 +49,19 @@ class Ic705CodecTest {
         assertEquals(255, Ic705Codec.nrRaw(9))
     }
 
+    @Test fun atuUsesIcomControlCommand() {
+        assertArrayEquals(intArrayOf(0x1C, 0x01, 0x00), Ic705Codec.atuCommand(0))
+        assertArrayEquals(intArrayOf(0x1C, 0x01, 0x01), Ic705Codec.atuCommand(1))
+        assertArrayEquals(intArrayOf(0x1C, 0x01, 0x02), Ic705Codec.atuCommand(2))
+    }
+
     @Test fun dualReceiverQueriesMatchIcomCiV() {
         assertArrayEquals(intArrayOf(0x26, 0x00), Ic705Codec.modeQuery(true))
         assertArrayEquals(intArrayOf(0x26, 0x01), Ic705Codec.modeQuery(false))
         assertArrayEquals(intArrayOf(0x16, 0x59, 0x01), Ic705Codec.dualWatchCommand(true))
         assertArrayEquals(intArrayOf(0x16, 0x59, 0x00), Ic705Codec.dualWatchCommand(false))
+        assertArrayEquals(intArrayOf(0x16, 0x5A, 0x01), Ic705Codec.satelliteModeCommand(true))
+        assertArrayEquals(intArrayOf(0x16, 0x5A, 0x00), Ic705Codec.satelliteModeCommand(false))
     }
 
     @Test fun supplyMetersUseIc705VoltageAndCurrentCalibration() {

@@ -26,33 +26,55 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val store = (app as HamDigitalApp).settings
     val settings: StateFlow<Settings> = store.flow.stateIn(viewModelScope, SharingStarted.Eagerly, Settings())
     val settingsReady = MutableStateFlow(false)
-    val screen = MutableStateFlow<Screen>(Screen.Connect)
+    val screen = MutableStateFlow<Screen>(
+        if (uk.hamdigital.rig.IcomNet.loginState.value) Screen.Control else Screen.Connect,
+    )
 
     init {
         viewModelScope.launch {
+            while (true) {
+                val authenticated = uk.hamdigital.rig.IcomNet.loginState.value
+                if (screen.value == Screen.Connect && authenticated) {
+                    screen.value = Screen.Control
+                } else if (screen.value == Screen.Control && !authenticated &&
+                    !uk.hamdigital.rig.IcomNet.hasActiveTarget()) {
+                    screen.value = Screen.Connect
+                }
+                kotlinx.coroutines.delay(500)
+            }
+        }
+        viewModelScope.launch {
+            var legacyMigrated = true
             try {
                 withContext(Dispatchers.IO) {
                     store.legacySettingsWithPassword()?.let { old ->
                         val profiles = RadioProfiles.load(app)
                         val existing = profiles.firstOrNull { it.address == old.wifiIp && it.user == old.wifiUser }
-                        if (existing == null) {
-                            RadioProfiles.save(app, RadioProfile(
+                        val migratedProfile = if (existing == null) {
+                            RadioProfile(
                                 name = old.wifiIp,
                                 address = old.wifiIp,
                                 user = old.wifiUser,
                                 password = old.wifiPass,
+                                model = old.rigModel,
                                 controlPort = old.wifiPort,
                                 serialPort = old.wifiCivPort,
                                 audioPort = old.wifiAudioPort,
+                                gatewayComPort = old.gatewayComPort,
                                 useDefaultPorts = old.useDefaultPorts,
-                            ))
-                        } else if (existing.password.isBlank()) {
-                            RadioProfiles.save(app, existing.copy(password = old.wifiPass))
+                            )
+                        } else {
+                            existing.copy(
+                                password = existing.password.ifBlank { old.wifiPass },
+                                model = if (existing.model == uk.hamdigital.core.RigModels.AUTO && old.rigModel != uk.hamdigital.core.RigModels.AUTO) old.rigModel else existing.model,
+                                gatewayComPort = if (existing.gatewayComPort == 3) old.gatewayComPort else existing.gatewayComPort,
+                            )
                         }
+                        legacyMigrated = RadioProfiles.save(app, migratedProfile)
                     }
                 }
             } finally {
-                runCatching { store.scrubLegacyPassword() }
+                if (legacyMigrated) runCatching { store.scrubLegacyPassword() }
                 settingsReady.value = true
             }
         }

@@ -18,14 +18,21 @@ public class IcomControlUdp extends ControlUdp {
 
 
     public IcomControlUdp(String userName, String password, String remoteIp, int remotePort,
-                          int civRigPortOverride, int audioRigPortOverride, Network preferredNetwork) {
-        super(userName,password,remoteIp,remotePort);
+                          int civRigPortOverride, int audioRigPortOverride, Network preferredNetwork, boolean gatewayMode) {
+        super(userName,password,remoteIp,remotePort,gatewayMode);
         this.preferredNetwork = preferredNetwork;
         this.civRigPortOverride = civRigPortOverride;
         this.audioRigPortOverride = audioRigPortOverride;
+        if (gatewayMode) {
+            preferredLocalPort = remotePort > 0 ? remotePort : 50001;
+        }
 
         civUdp = new IcomCivUdp();
         audioUdp = new IcomAudioUdp();
+        if (gatewayMode) {
+            civUdp.preferredLocalPort = civRigPortOverride > 0 ? civRigPortOverride : 50002;
+            audioUdp.preferredLocalPort = audioRigPortOverride > 0 ? audioRigPortOverride : 50003;
+        }
         civUdp.setPreferredNetwork(preferredNetwork);
         audioUdp.setPreferredNetwork(preferredNetwork);
 

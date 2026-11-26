@@ -2,6 +2,7 @@ package uk.hamdigital.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
@@ -29,6 +30,7 @@ import uk.hamdigital.Screen
 import uk.hamdigital.core.AudioChoice
 import uk.hamdigital.core.RadioProfile
 import uk.hamdigital.core.RadioProfiles
+import uk.hamdigital.core.RigModels
 import uk.hamdigital.rig.Ic705
 import uk.hamdigital.rig.IcomNet
 import uk.hamdigital.rig.RigState
@@ -45,10 +47,15 @@ fun ConnectScreen(vm: MainViewModel) {
     val loggedIn by IcomNet.loginState.collectAsStateWithLifecycle()
     val authAcceptedGeneration by IcomNet.authAcceptedGeneration.collectAsStateWithLifecycle()
     val authenticatedGeneration by IcomNet.authenticatedGeneration.collectAsStateWithLifecycle()
+    var modelId by rememberSaveable { mutableStateOf(active?.model ?: saved.rigModel) }
+    var gatewayCom by rememberSaveable { mutableStateOf((active?.gatewayComPort ?: saved.gatewayComPort).toString()) }
     var address by rememberSaveable { mutableStateOf(active?.address ?: saved.wifiIp) }
     var user by rememberSaveable { mutableStateOf(active?.user ?: saved.wifiUser) }
     var password by remember { mutableStateOf(active?.password ?: "") }
     var defaults by rememberSaveable { mutableStateOf(active?.useDefaultPorts ?: saved.useDefaultPorts) }
+    var autoConnect by rememberSaveable { mutableStateOf(saved.autoConnect) }
+    var selectedProfileId by rememberSaveable { mutableStateOf(active?.id) }
+    LaunchedEffect(saved.autoConnect) { autoConnect = saved.autoConnect }
     var control by rememberSaveable { mutableStateOf((active?.controlPort ?: saved.wifiPort).toString()) }
     var serial by rememberSaveable { mutableStateOf((active?.serialPort ?: saved.wifiCivPort).toString()) }
     var audio by rememberSaveable { mutableStateOf((active?.audioPort ?: saved.wifiAudioPort).toString()) }
@@ -63,9 +70,14 @@ fun ConnectScreen(vm: MainViewModel) {
     var profileSaveWarning by remember { mutableStateOf(false) }
     var proceedWithoutSavedProfile by remember { mutableStateOf(false) }
     var suppressAutoNavigation by remember { mutableStateOf(false) }
+    var profileMenu by remember { mutableStateOf(false) }
 
     LaunchedEffect(rig.link, authAcceptedGeneration, authenticatedGeneration, pendingProfile, pendingGeneration, profileSaveFailed, proceedWithoutSavedProfile, suppressAutoNavigation) {
-        val profile = pendingProfile
+        val pending = pendingProfile
+        val detectedModel = Ic705.model.value.id
+        val profile = if (pending != null && pending.model == RigModels.AUTO && detectedModel != RigModels.AUTO)
+            pending.copy(model = detectedModel) else pending
+        if (profile != null) modelId = profile.model
         if (profile != null && pendingGeneration > 0L && authAcceptedGeneration == pendingGeneration &&
             pendingSavedGeneration != pendingGeneration) {
             val ok = withContext(Dispatchers.IO) { RadioProfiles.save(ctx, profile) }
@@ -136,7 +148,7 @@ fun ConnectScreen(vm: MainViewModel) {
                 }
                 IcomNet.disconnect()
                 busy = false
-                error = "登录或开机超时。可能是用户名/密码错误，也可能是 IC-705 仍占用上一次异常关闭的会话；请稍后重试。"
+                error = "登录或开机超时。可能是用户名/密码错误，也可能是当前电台仍占用上一次异常关闭的会话；请稍后重试。"
                 pendingProfile = null
                 pendingGeneration = 0L
             }
@@ -149,16 +161,37 @@ fun ConnectScreen(vm: MainViewModel) {
         }
     }
 
-    fun connect(wake: Boolean = true) {
+    fun chooseProfile(profile: RadioProfile) {
+        active = profile
+        selectedProfileId = profile.id
+        modelId = profile.model
+        gatewayCom = profile.gatewayComPort.toString()
+        address = profile.address
+        user = profile.user
+        password = profile.password
+        defaults = profile.useDefaultPorts
+        control = profile.controlPort.toString()
+        serial = profile.serialPort.toString()
+        audio = profile.audioPort.toString()
+        error = ""
+        profileMenu = false
+    }
+
+    fun connect(wake: Boolean = true, connectModel: String = modelId, connectCom: Int = gatewayCom.toIntOrNull() ?: 0) {
+        modelId = connectModel
+        gatewayCom = connectCom.toString()
         val cp = if (defaults) 50001 else control.toIntOrNull() ?: 0
         val sp = if (defaults) 50002 else serial.toIntOrNull() ?: 0
         val ap = if (defaults) 50003 else audio.toIntOrNull() ?: 0
+        val gateway = connectModel == RigModels.IC7300.id
+        val com = connectCom
         error = when {
             address.isBlank() -> "请输入电台地址。"
             user.isBlank() -> "请输入用户名。"
             password.isBlank() -> "请输入密码。"
             cp !in 1..65535 || sp !in 1..65535 || ap !in 1..65535 -> "端口必须是 1–65535。"
             cp == sp || cp == ap || sp == ap -> "三个端口不能重复。"
+            gateway && com !in 1..255 -> "网关 COM 口必须是 1–255。"
             else -> ""
         }
         if (error.isNotEmpty()) return
@@ -172,28 +205,41 @@ fun ConnectScreen(vm: MainViewModel) {
         suppressAutoNavigation = false
         vm.updateSettings {
             it.copy(
-                rigModel = saved.rigModel,
+                rigModel = connectModel, gatewayComPort = if (gateway) com else 3,
                 wifiIp = address.trim(), wifiUser = user.trim(), wifiPass = "",
                 wifiPort = cp, wifiCivPort = sp, wifiAudioPort = ap,
-                useDefaultPorts = defaults, audio = AudioChoice.WIFI,
+                useDefaultPorts = defaults, autoConnect = autoConnect, audio = AudioChoice.WIFI,
             )
         }
         val host = address.trim()
         val name = active?.takeIf { it.address == host && it.user == user.trim() }?.name ?: host
-        val existing = profiles.firstOrNull { it.address == host && it.user == user.trim() }
+        val existing = profiles.firstOrNull { it.id == selectedProfileId } ?: profiles.firstOrNull { it.address == host && it.user == user.trim() }
         val profile = (existing ?: RadioProfile(name = name, address = host, user = user.trim(), password = password)).copy(
-            address = host, user = user.trim(), password = password, model = saved.rigModel,
-            controlPort = cp, serialPort = sp, audioPort = ap, useDefaultPorts = defaults,
+            address = host, user = user.trim(), password = password, model = connectModel,
+            controlPort = cp, serialPort = sp, audioPort = ap, gatewayComPort = if (gateway) com else 3,
+            useDefaultPorts = defaults,
         )
         pendingProfile = profile
-        Ic705.configureModel(saved.rigModel, saved.civAddr)
-        pendingGeneration = IcomNet.connect(
+        Ic705.configureModel(connectModel, saved.civAddr)
+        val generation = IcomNet.connect(
             ctx, host, cp, user.trim(), password,
             if (defaults) -1 else sp, if (defaults) -1 else ap,
-            powerOn = wake, modelId = saved.rigModel,
+            powerOn = wake, modelId = connectModel,
         )
+        if (generation <= 0L) {
+            busy = false
+            error = IcomNet.status.value.ifBlank { "连接启动失败，请稍候重试" }
+            return
+        }
+        pendingGeneration = generation
     }
 
+    LaunchedEffect(settingsReady, saved.rigModel, saved.gatewayComPort) {
+        if (settingsReady && active == null && !busy && !IcomNet.hasActiveTarget()) {
+            modelId = saved.rigModel
+            gatewayCom = saved.gatewayComPort.toString()
+        }
+    }
     LaunchedEffect(settingsReady) {
         if (!settingsReady) return@LaunchedEffect
         val (snapshot, activeId) = withContext(Dispatchers.IO) {
@@ -211,7 +257,11 @@ fun ConnectScreen(vm: MainViewModel) {
                 ?: snapshot.profiles.firstOrNull { it.password.isNotBlank() }
                 ?: activeProfile
         active = profile
+        selectedProfileId = profile?.id
+        autoConnect = saved.autoConnect
         if (profile != null) {
+            modelId = profile.model
+            gatewayCom = profile.gatewayComPort.toString()
             address = profile.address
             user = profile.user
             password = profile.password
@@ -225,13 +275,14 @@ fun ConnectScreen(vm: MainViewModel) {
             error = "已保存的密码无法从系统密钥库解密，请重新输入密码。"
             return@LaunchedEffect
         }
-        if (!IcomNet.autoLoginAllowed()) return@LaunchedEffect
+        if (!saved.autoConnect || !IcomNet.autoLoginAllowed()) return@LaunchedEffect
         if (IcomNet.hasActiveTarget()) {
             busy = true
             loginStartedMs = System.currentTimeMillis()
             return@LaunchedEffect
         }
-        if (profile != null && profile.address.isNotBlank() && profile.user.isNotBlank() && profile.password.isNotBlank()) connect(wake = true)
+        if (profile != null && profile.address.isNotBlank() && profile.user.isNotBlank() && profile.password.isNotBlank())
+            connect(wake = true, connectModel = profile.model, connectCom = profile.gatewayComPort)
     }
 
     if (profileSaveWarning) AlertDialog(
@@ -257,93 +308,201 @@ fun ConnectScreen(vm: MainViewModel) {
         },
     )
 
-    Column(
+    Box(
         Modifier.fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFF0B101A), Pal.Bg, Color(0xFF020305))))
-            .systemBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 18.dp),
+            .background(Brush.verticalGradient(listOf(Color(0xFF0B111A), Pal.Bg, Color(0xFF020305))))
+            .systemBarsPadding(),
+        contentAlignment = Alignment.Center,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                uk.hamdigital.ui.Text("ARCH-ICOM", color = Pal.Text, fontFamily = OrbitronFamily, fontWeight = FontWeight.Bold, fontSize = 25.sp, letterSpacing = (-0.4).sp, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                uk.hamdigital.ui.Text("ICOM 电台直连控制台", color = Pal.Cyan, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp)
+        Column(
+            Modifier.widthIn(max = 560.dp).fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    uk.hamdigital.ui.Text("ARCH-ICOM", color = Pal.Text, fontFamily = OrbitronFamily, fontWeight = FontWeight.Bold, fontSize = 25.sp, letterSpacing = (-0.4).sp, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    uk.hamdigital.ui.Text("ICOM 电台直连控制台", color = Pal.Cyan, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp)
+                }
+                ArchNavAction("设置") { vm.show(Screen.SettingsPage) }
             }
-            ArchNavAction("设置") { vm.show(Screen.SettingsPage) }
-        }
-        Spacer(Modifier.height(30.dp))
-        uk.hamdigital.ui.Text("连接电台", color = Pal.Text, fontWeight = FontWeight.Bold, fontSize = 32.sp, letterSpacing = (-0.7).sp)
-        uk.hamdigital.ui.Text("手机与 ICOM 电台直连。登录信息仅保存在本机。", color = Pal.Muted, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 7.dp, bottom = 18.dp))
-        ArchCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                CompactField(address, { address = it.trim() }, "地址 / IP 或域名", Modifier.fillMaxWidth())
-                CompactField(user, { user = it }, "用户名", Modifier.fillMaxWidth())
-                CompactField(password, { password = it }, "密码", Modifier.fillMaxWidth(), password = true)
-                Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        uk.hamdigital.ui.Text("默认端口", color = Pal.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        uk.hamdigital.ui.Text("50001 / 50002 / 50003", color = Pal.Muted, fontSize = 11.sp)
+            Spacer(Modifier.height(22.dp))
+            uk.hamdigital.ui.Text("连接电台", color = Pal.Text, fontWeight = FontWeight.Bold, fontSize = 28.sp, letterSpacing = (-0.6).sp)
+            uk.hamdigital.ui.Text("选择已保存的电台，或输入网络地址和账户信息。", color = Pal.Muted, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 5.dp, bottom = 14.dp))
+            ArchCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    uk.hamdigital.ui.Text("设备与登录信息", color = Pal.Text2, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        DeviceModelField(modelId, !busy && !IcomNet.hasActiveTarget(), Modifier.weight(1f)) { id ->
+                            modelId = id
+                            vm.updateSettings { it.copy(rigModel = id) }
+                            Ic705.configureModel(id, saved.civAddr)
+                        }
+                        if (modelId == RigModels.IC7300.id) CompactField(
+                            gatewayCom,
+                            { gatewayCom = it.filter(Char::isDigit).take(3) },
+                            "网关 COM 口",
+                            Modifier.weight(1f),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        )
                     }
-                    Switch(
-                        checked = defaults,
-                        onCheckedChange = { defaults = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Pal.Green, uncheckedThumbColor = Pal.Text2, uncheckedTrackColor = Pal.Surface3),
+                    if (modelId == RigModels.AUTO) uk.hamdigital.ui.Text(
+                        "连接 IC-7300 RS-BA1 Server 网关时，请手动选择 IC-7300。",
+                        color = Pal.Amber,
+                        fontSize = 10.sp,
+                        lineHeight = 15.sp,
                     )
-                }
-                if (!defaults) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        PortField("控制", control, { control = it }, Modifier.weight(1f))
-                        PortField("串口", serial, { serial = it }, Modifier.weight(1f))
-                        PortField("音频", audio, { audio = it }, Modifier.weight(1f))
+                    Box(Modifier.fillMaxWidth()) {
+                        CompactField(address, {
+                            address = it.trim()
+                            if (active != null && (active?.address != address || active?.user != user)) {
+                                active = null
+                                selectedProfileId = null
+                            }
+                        }, "地址 / IP 或域名", Modifier.fillMaxWidth(), trailing = {
+                            ArchPressable(
+                                onClick = { profileMenu = true },
+                                enabled = profiles.isNotEmpty() && !busy,
+                                modifier = Modifier.height(36.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    Modifier.clip(ArchControlShape)
+                                        .background(if (profiles.isEmpty() || busy) Pal.Surface1 else Pal.Accent.copy(alpha = 0.22f))
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) { uk.hamdigital.ui.Text("选择", color = if (profiles.isEmpty() || busy) Pal.Dim else Pal.Cyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                            }
+                        })
+                        DropdownMenu(expanded = profileMenu, onDismissRequest = { profileMenu = false }) {
+                            profiles.forEach { profile ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            uk.hamdigital.ui.Text(profile.displayName(), color = Pal.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                            uk.hamdigital.ui.Text(RigModels.displayName(profile.model) + " · " + profile.address, color = Pal.Muted, fontSize = 10.sp)
+                                        }
+                                    },
+                                    onClick = { chooseProfile(profile) },
+                                )
+                            }
+                        }
                     }
-                }
-                if (error.isNotEmpty()) uk.hamdigital.ui.Text(error, color = Pal.Red, fontSize = 12.sp, lineHeight = 17.sp)
-                if (busy) uk.hamdigital.ui.Text(
-                    if (!powerWaitExpired) "正在软开机，请等待约 10 秒，不要反复按开机键。"
-                    else "正在建立远程会话；旧会话释放后会自动重试。",
-                    color = if (powerWaitExpired) Pal.Text2 else Pal.Cyan,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                )
-                ArchPressable(onClick = { connect(wake = true) }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(54.dp), contentAlignment = Alignment.Center) {
-                    Box(
-                        Modifier.fillMaxSize().clip(ArchControlShape)
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(
-                                        if (busy) Pal.Accent.copy(alpha = 0.35f) else Pal.Accent,
-                                        if (busy) Pal.Accent.copy(alpha = 0.16f) else Pal.Cyan,
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CompactField(user, { user = it }, "用户名", Modifier.weight(1f))
+                        CompactField(password, { password = it }, "密码", Modifier.weight(1f), password = true)
+                    }
+                    LoginToggle("默认端口", "50001 / 50002 / 50003", defaults) { defaults = it }
+                    if (!defaults) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            PortField("控制", control, { control = it }, Modifier.weight(1f))
+                            PortField("串口", serial, { serial = it }, Modifier.weight(1f))
+                            PortField("音频", audio, { audio = it }, Modifier.weight(1f))
+                        }
+                    }
+                    LoginToggle("开机自动连接", "启动 APP 后自动连接上次使用的电台", autoConnect) { enabled ->
+                        autoConnect = enabled
+                        vm.updateSettings { it.copy(autoConnect = enabled) }
+                    }
+                    if (active != null) uk.hamdigital.ui.Text("已保存电台 · 凭据已安全保存", color = Pal.Green, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                    if (error.isNotEmpty()) uk.hamdigital.ui.Text(error, color = Pal.Red, fontSize = 12.sp, lineHeight = 17.sp)
+                    if (busy) uk.hamdigital.ui.Text(
+                        if (!powerWaitExpired) "正在软开机，请等待约 10 秒，不要反复按开机键。"
+                        else "正在建立远程会话；旧会话释放后会自动重试。",
+                        color = if (powerWaitExpired) Pal.Text2 else Pal.Cyan,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                    )
+                    ArchPressable(onClick = { connect(wake = true) }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(54.dp), contentAlignment = Alignment.Center) {
+                        Box(
+                            Modifier.fillMaxSize().clip(ArchControlShape)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            if (busy) Pal.Accent.copy(alpha = 0.35f) else Pal.Accent,
+                                            if (busy) Pal.Accent.copy(alpha = 0.16f) else Pal.Cyan,
+                                        ),
                                     ),
                                 ),
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) { uk.hamdigital.ui.Text(if (busy && !powerWaitExpired) "请等待约 10 秒，正在开机…" else if (busy) "正在连接或等待旧会话释放…" else "登录并开机", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
-                }
-                if (busy) {
-                    ArchPressable(onClick = {
-                        IcomNet.disconnect()
-                        vm.updateSettings { it.copy(audio = AudioChoice.AUTO) }
-                        busy = false
-                        pendingProfile = null
-                        pendingGeneration = 0L
-                        pendingSavedGeneration = 0L
-                        error = "已取消连接，请检查地址、端口和 VPN 后重新登录"
-                    }, modifier = Modifier.fillMaxWidth().height(36.dp), contentAlignment = Alignment.Center) {
-                        uk.hamdigital.ui.Text("取消连接", color = Pal.Amber, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            contentAlignment = Alignment.Center,
+                        ) { uk.hamdigital.ui.Text(if (busy && !powerWaitExpired) "请等待约 10 秒，正在开机…" else if (busy) "正在连接或等待旧会话释放…" else "登录并开机", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+                    }
+                    if (busy) {
+                        ArchPressable(onClick = {
+                            IcomNet.disconnect()
+                            vm.updateSettings { it.copy(audio = AudioChoice.AUTO) }
+                            busy = false
+                            pendingProfile = null
+                            pendingGeneration = 0L
+                            pendingSavedGeneration = 0L
+                            error = "已取消连接，请检查地址、端口和 VPN 后重新登录"
+                        }, modifier = Modifier.fillMaxWidth().height(36.dp), contentAlignment = Alignment.Center) {
+                            uk.hamdigital.ui.Text("取消连接", color = Pal.Amber, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
                     }
                 }
             }
-        }
-        if (status.isNotBlank()) {
-            ArchCard(Modifier.fillMaxWidth().padding(top = 12.dp), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp), color = Pal.Surface2) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(if (status.contains("成功") || status.contains("已连接")) Pal.Green else Pal.Amber))
-                    uk.hamdigital.ui.Text(status, color = Pal.Text2, fontSize = 11.sp, lineHeight = 16.sp, modifier = Modifier.padding(start = 8.dp))
+            if (status.isNotBlank()) {
+                ArchCard(Modifier.fillMaxWidth().padding(top = 10.dp), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp), color = Pal.Surface2) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(if (status.contains("成功") || status.contains("已连接")) Pal.Green else Pal.Amber))
+                        uk.hamdigital.ui.Text(status, color = Pal.Text2, fontSize = 11.sp, lineHeight = 16.sp, modifier = Modifier.padding(start = 8.dp))
+                    }
                 }
             }
         }
     }
 }
+
+
+@Composable
+private fun LoginToggle(title: String, subtitle: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            uk.hamdigital.ui.Text(title, color = Pal.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            uk.hamdigital.ui.Text(subtitle, color = Pal.Muted, fontSize = 11.sp)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onChecked,
+            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Pal.Green, uncheckedThumbColor = Pal.Text2, uncheckedTrackColor = Pal.Surface3),
+        )
+    }
+}
+
+@Composable
+private fun DeviceModelField(modelId: String, enabled: Boolean, modifier: Modifier = Modifier, onChange: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier) {
+        CompactField(
+            value = RigModels.displayName(modelId),
+            onValueChange = {},
+            label = "设备型号",
+            modifier = Modifier.fillMaxWidth(),
+            readOnly = true,
+            enabled = enabled,
+            trailing = { uk.hamdigital.ui.Text("▾", color = if (enabled) Pal.Cyan else Pal.Dim, fontSize = 18.sp) },
+            valueColor = Pal.Cyan,
+        )
+        Box(
+            Modifier.matchParentSize().clickable(enabled = enabled) { expanded = true },
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { uk.hamdigital.ui.Text("自动识别", color = Pal.Text, fontSize = 13.sp) },
+                onClick = { expanded = false; onChange(RigModels.AUTO) },
+            )
+            listOf(RigModels.IC705, RigModels.IC7300, RigModels.IC7300MK2, RigModels.IC9700).forEach { model ->
+                DropdownMenuItem(
+                    text = { uk.hamdigital.ui.Text(model.displayName, color = Pal.Text, fontSize = 13.sp) },
+                    onClick = { expanded = false; onChange(model.id) },
+                )
+            }
+        }
+    }
+}
+
 
 @Composable
 private fun PortField(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier) {

@@ -56,6 +56,10 @@ internal object Ic705Codec {
 
     fun dualWatchCommand(on: Boolean): IntArray = intArrayOf(0x16, 0x59, if (on) 1 else 0)
 
+    fun satelliteModeCommand(on: Boolean): IntArray = intArrayOf(0x16, 0x5A, if (on) 1 else 0)
+
+    fun atuCommand(mode: Int): IntArray = intArrayOf(0x1C, 0x01, mode.coerceIn(0, 2))
+
     fun levelPercent(raw: Int): Int = ((raw.coerceIn(0, 255) * 100 + 127) / 255).coerceIn(0, 100)
 
     fun rawFromPercent(value: Int): Int = ((value.coerceIn(0, 100) * 255 + 50) / 100).coerceIn(0, 255)

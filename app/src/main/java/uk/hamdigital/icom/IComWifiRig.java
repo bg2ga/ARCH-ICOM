@@ -16,22 +16,41 @@ public class IComWifiRig extends WifiRig{
     private final int civRigPortOverride;
     private final int audioRigPortOverride;
     private volatile boolean closed = false;
+    private volatile boolean surviveBackgroundTransportErrors = false;
+
+    public static final String TRANSIENT_BACKGROUND_NETWORK = "__ARCH_TRANSIENT_BACKGROUND_NETWORK__";
+
+    public void setSurviveBackgroundTransportErrors(boolean value) {
+        surviveBackgroundTransportErrors = value;
+    }
+
+    private static boolean transientNetworkFailure(IOException error) {
+        if (error == null) return false;
+        String message = error.getMessage();
+        if (message == null) return false;
+        String lower = message.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("eperm") || lower.contains("operation not permitted")
+                || lower.contains("enetunreach") || lower.contains("network is unreachable")
+                || lower.contains("ehostunreach") || lower.contains("no route to host");
+    }
 
     private final Network preferredNetwork;
+    private final boolean gatewayMode;
 
     public IComWifiRig(String ip, int port, String userName, String password,
-                       int civRigPortOverride, int audioRigPortOverride, Network preferredNetwork) {
+                       int civRigPortOverride, int audioRigPortOverride, Network preferredNetwork, boolean gatewayMode) {
         super(ip,port,userName,password);
         this.civRigPortOverride = civRigPortOverride;
         this.audioRigPortOverride = audioRigPortOverride;
         this.preferredNetwork = preferredNetwork;
+        this.gatewayMode = gatewayMode;
     }
 
     @Override
     public void start(){
         if (closed) return;
         opened=true;
-        controlUdp=new IcomControlUdp(userName,password,ip,port,civRigPortOverride,audioRigPortOverride,preferredNetwork);
+        controlUdp=new IcomControlUdp(userName,password,ip,port,civRigPortOverride,audioRigPortOverride,preferredNetwork,gatewayMode);
         if (!opened) { controlUdp.closeAll(); return; }
 
         //设置事件，这里可以处理电台状态，和接收电台送来的音频数据
@@ -61,13 +80,17 @@ public class IComWifiRig extends WifiRig{
 
             @Override
             public void OnUdpSendIOException(IcomUdpStyle style,IOException e) {
+                if (surviveBackgroundTransportErrors && transientNetworkFailure(e)) {
+                    if (onStatus != null) onStatus.onStatus(TRANSIENT_BACKGROUND_NETWORK, false);
+                    return;
+                }
                 if (onStatus != null) onStatus.onStatus("网络错误（" + IcomUdpBase.getUdpStyle(style) + "）：" + e.getMessage(), false);
                 close();
             }
 
             @Override
             public void OnTransportReady() {
-                if (onStatus != null) onStatus.onStatus("IC-705 传输通道已就绪", true);
+                if (onStatus != null) onStatus.onStatus("电台传输通道已就绪", true);
             }
 
             @Override
@@ -82,7 +105,7 @@ public class IComWifiRig extends WifiRig{
                     if (onStatus != null) onStatus.onStatus("认证成功，正在建立传输通道…", false);
                 }else {
                     if (onStatus != null) onStatus.onStatus("认证未通过：用户名或密码错误", false);
-                    controlUdp.closeAll();
+                    close();
                 }
             }
 

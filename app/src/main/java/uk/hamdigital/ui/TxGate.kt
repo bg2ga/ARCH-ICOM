@@ -16,7 +16,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import uk.hamdigital.MainViewModel
 
-class TxGate(val ask: (() -> Unit) -> Unit)
+class TxGate(private val ask: (() -> Unit) -> Unit) {
+    fun run(action: () -> Unit) = ask(action)
+}
 
 @Composable
 fun rememberTxGate(vm: MainViewModel): TxGate {

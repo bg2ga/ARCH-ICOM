@@ -6,7 +6,7 @@ import uk.hamdigital.rig.Ic705
 
 object PttLock {
     val locked = MutableStateFlow(true)
-    fun toggle() { if (locked.value) unlock() else lock() }
+    @Synchronized fun toggle() { if (locked.value) unlock() else lock() }
     fun unlock() { locked.value = false }
     fun lock() {
         if (!locked.value) {
@@ -32,5 +32,6 @@ object TxControl {
         cancelTx()
         Transmitter.halt()
         Ic705.stopCw()
+        Ic705.stopAtuForSafety()
     }
 }

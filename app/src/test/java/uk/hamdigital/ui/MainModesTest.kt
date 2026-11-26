@@ -5,9 +5,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MainModesTest {
-    @Test fun modePickerIncludesTwelveStandardModes() {
-        assertEquals(12, MAIN_MODES.size)
+    @Test fun modePickerIncludesStandardAndDataModes() {
+        assertEquals(15, MAIN_MODES.size)
         assertTrue(MAIN_MODES.chunked(3).all { it.size == 3 })
+        assertTrue(MAIN_MODES.any { it.label == "RTTY-R" })
+        assertTrue(MAIN_MODES.any { it.label == "AM-D" })
+        assertTrue(MAIN_MODES.any { it.label == "DD" })
     }
 
     @Test fun decoderOnlyModesAreNotPresent() {

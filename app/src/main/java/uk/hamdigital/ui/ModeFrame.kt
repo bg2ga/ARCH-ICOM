@@ -24,8 +24,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -49,7 +52,14 @@ private val WF_ARGB = IntArray(256) { val c = wfColour(it / 255f); android.graph
 
 /** A page's frame: an iOS-style compact navigation bar, with optional UTC/BJT only on the main console. */
 @Composable
-fun ModeFrame(title: String, onBack: () -> Unit, showBack: Boolean = true, actions: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
+fun ModeFrame(
+    title: String,
+    onBack: () -> Unit,
+    showBack: Boolean = true,
+    actions: @Composable RowScope.() -> Unit = {},
+    titleBadge: String? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Column(
         Modifier.fillMaxSize()
             .background(Brush.verticalGradient(listOf(Color(0xFF0A0D13), Pal.Bg, Color(0xFF020305))))
@@ -66,13 +76,24 @@ fun ModeFrame(title: String, onBack: () -> Unit, showBack: Boolean = true, actio
                     }
                 }
             } else Spacer(Modifier.width(2.dp))
-            uk.hamdigital.ui.Text(
-                title,
+            val titleText = buildAnnotatedString {
+                withStyle(SpanStyle(
+                    color = if (title.startsWith("ARCH-ICOM")) Pal.Text else Pal.Text2,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = if (title.startsWith("ARCH-ICOM")) 18.sp else 21.sp,
+                )) { append(title) }
+                if (!titleBadge.isNullOrBlank()) {
+                    withStyle(SpanStyle(color = Pal.Cyan, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)) {
+                        append(" · ")
+                        append(titleBadge)
+                    }
+                }
+            }
+            Text(
+                titleText,
                 fontFamily = OrbitronFamily,
-                fontWeight = FontWeight.Bold,
-                color = if (title.startsWith("ARCH-ICOM")) Pal.Text else Pal.Text2,
-                fontSize = if (title.startsWith("ARCH-ICOM")) 18.sp else 21.sp,
                 letterSpacing = (-0.3).sp,
+                lineHeight = 22.sp,
                 maxLines = 1,
                 softWrap = false,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,

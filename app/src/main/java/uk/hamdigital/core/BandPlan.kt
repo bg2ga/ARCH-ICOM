@@ -14,7 +14,7 @@ data class BandPreset(
  *
  * The rules follow normal amateur operation rather than one fixed mode for every
  * frequency: 160/80/40 m use LSB, 60 m and 20-6 m use USB, 30 m uses CW, and
- * 2 m/70 cm use FM with squelch enabled. The preamp default is 1 on every band.
+ * 2 m/70 cm use FM with squelch enabled. Air/VHF/UHF/23 cm use preamp 1; HF and 6 m use preamp 0.
  */
 object BandPlan {
     const val DEFAULT_PREAMP = 0
@@ -43,7 +43,7 @@ object BandPlan {
         BandPreset("航空", 118_000_000L, AM, VHF_UHF_SQUELCH, 1),
         BandPreset("2m", 145_500_000L, FM, VHF_UHF_SQUELCH, 1),
         BandPreset("70cm", 438_500_000L, FM, VHF_UHF_SQUELCH, 1),
-        BandPreset("23cm", 1_295_000_000L, FM, VHF_UHF_SQUELCH, 1),
+        BandPreset("23cm/1.2G", 1_295_000_000L, FM, VHF_UHF_SQUELCH, 1),
     )
 
     private val presetsByLabel = presets.associateBy { it.label }
@@ -67,7 +67,7 @@ object BandPlan {
         inRange(hz, 108_000_000L, 137_000_000L) -> "航空"
         inRange(hz, 144_000_000L, 148_000_000L) -> "2m"
         inRange(hz, 430_000_000L, 450_000_000L) -> "70cm"
-        inRange(hz, 1_240_000_000L, 1_300_000_000L) -> "23cm"
+        inRange(hz, 1_240_000_000L, 1_300_000_000L) -> "23cm/1.2G"
         else -> "其他"
     }
 

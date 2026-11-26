@@ -207,6 +207,7 @@ fun CompactField(
     trailing: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
     password: Boolean = false,
+    valueColor: Color = Pal.Text,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -234,7 +235,7 @@ fun CompactField(
                 enabled = enabled,
                 readOnly = readOnly,
                 singleLine = true,
-                textStyle = TextStyle(color = if (enabled) Pal.Text else Pal.Dim, fontSize = 16.sp, fontWeight = FontWeight.Medium),
+                textStyle = TextStyle(color = if (enabled) valueColor else Pal.Dim, fontSize = 16.sp, fontWeight = FontWeight.Medium),
                 cursorBrush = SolidColor(Pal.Accent),
                 keyboardOptions = keyboardOptions,
                 interactionSource = interaction,

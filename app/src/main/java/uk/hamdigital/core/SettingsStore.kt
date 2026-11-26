@@ -33,7 +33,9 @@ data class Settings(
     val wifiPort: Int = 50001,
     val wifiCivPort: Int = 50002,
     val wifiAudioPort: Int = 50003,
+    val gatewayComPort: Int = 3,
     val useDefaultPorts: Boolean = true,
+    val autoConnect: Boolean = true,
     val wifiUser: String = "",
     val wifiPass: String = "",
     val wsprUpload: Boolean = false,
@@ -59,7 +61,9 @@ class SettingsStore(private val ctx: Context) {
     private val kWPort = intPreferencesKey("wifi_port")
     private val kWCiv = intPreferencesKey("wifi_civ_port")
     private val kWAud = intPreferencesKey("wifi_audio_port")
+    private val kGatewayCom = intPreferencesKey("gateway_com_port")
     private val kWDefault = booleanPreferencesKey("wifi_default_ports")
+    private val kAutoConnect = booleanPreferencesKey("auto_connect")
     private val kWUser = stringPreferencesKey("wifi_user")
     private val kWPass = stringPreferencesKey("wifi_pass")
     private val kWsprUp = booleanPreferencesKey("wspr_upload")
@@ -86,7 +90,9 @@ class SettingsStore(private val ctx: Context) {
         wifiPort = this[kWPort] ?: 50001,
         wifiCivPort = this[kWCiv] ?: 50002,
         wifiAudioPort = this[kWAud] ?: 50003,
+        gatewayComPort = (this[kGatewayCom] ?: 3).coerceIn(1, 255),
         useDefaultPorts = this[kWDefault] ?: true,
+        autoConnect = this[kAutoConnect] ?: true,
         wifiUser = this[kWUser] ?: "",
         wifiPass = "",
         wsprUpload = this[kWsprUp] ?: false,
@@ -114,7 +120,9 @@ class SettingsStore(private val ctx: Context) {
         this[kWPort] = s.wifiPort
         this[kWCiv] = s.wifiCivPort
         this[kWAud] = s.wifiAudioPort
+        this[kGatewayCom] = s.gatewayComPort.coerceIn(1, 255)
         this[kWDefault] = s.useDefaultPorts
+        this[kAutoConnect] = s.autoConnect
         this[kWUser] = s.wifiUser
         this.remove(kWPass)
         this[kWsprUp] = s.wsprUpload
