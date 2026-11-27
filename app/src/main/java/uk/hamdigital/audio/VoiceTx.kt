@@ -66,7 +66,13 @@ object VoiceTx {
                 while (active.value && session == mySession) {
                     val n = input.read(pcm, 0, pcm.size)
                     if (n < 0) throw IllegalStateException("AudioRecord.read=$n")
-                    if (n > 0 && active.value && session == mySession) Transmitter.streamWrite(pcm, n)
+                    if (n > 0 && active.value && session == mySession) {
+                        val gain = uk.hamdigital.core.TxControl.txLevel.coerceIn(0f, 1f)
+                        if (gain < 0.999f) {
+                            for (i in 0 until n) pcm[i] = (pcm[i] * gain).toInt().coerceIn(-32768, 32767).toShort()
+                        }
+                        Transmitter.streamWrite(pcm, n)
+                    }
                 }
             } catch (e: Exception) {
                 if (active.value && session == mySession) {
@@ -84,6 +90,14 @@ object VoiceTx {
     }
 
     internal fun currentSession(): Long = synchronized(lock) { session }
+
+    internal fun owns(expected: Long): Boolean = synchronized(lock) {
+        expected > 0L && session == expected && active.value
+    }
+
+    internal fun stopOwned(expected: Long) {
+        if (expected > 0L) stopSession(expected, releaseTransmitter = true)
+    }
 
     internal fun release(expected: Long) {
         if (expected <= 0L) stop() else stopSession(expected, releaseTransmitter = true)

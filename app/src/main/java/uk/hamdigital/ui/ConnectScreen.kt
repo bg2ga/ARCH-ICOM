@@ -169,10 +169,11 @@ fun ConnectScreen(vm: MainViewModel) {
         address = profile.address
         user = profile.user
         password = profile.password
-        defaults = profile.useDefaultPorts
-        control = profile.controlPort.toString()
-        serial = profile.serialPort.toString()
-        audio = profile.audioPort.toString()
+        val fixedGateway = profile.model == RigModels.IC7300.id
+        defaults = fixedGateway || profile.useDefaultPorts
+        control = if (fixedGateway) "50001" else profile.controlPort.toString()
+        serial = if (fixedGateway) "50002" else profile.serialPort.toString()
+        audio = if (fixedGateway) "50003" else profile.audioPort.toString()
         error = ""
         profileMenu = false
     }
@@ -180,10 +181,10 @@ fun ConnectScreen(vm: MainViewModel) {
     fun connect(wake: Boolean = true, connectModel: String = modelId, connectCom: Int = gatewayCom.toIntOrNull() ?: 0) {
         modelId = connectModel
         gatewayCom = connectCom.toString()
-        val cp = if (defaults) 50001 else control.toIntOrNull() ?: 0
-        val sp = if (defaults) 50002 else serial.toIntOrNull() ?: 0
-        val ap = if (defaults) 50003 else audio.toIntOrNull() ?: 0
         val gateway = connectModel == RigModels.IC7300.id
+        val cp = if (gateway || defaults) 50001 else control.toIntOrNull() ?: 0
+        val sp = if (gateway || defaults) 50002 else serial.toIntOrNull() ?: 0
+        val ap = if (gateway || defaults) 50003 else audio.toIntOrNull() ?: 0
         val com = connectCom
         error = when {
             address.isBlank() -> "请输入电台地址。"
@@ -217,7 +218,7 @@ fun ConnectScreen(vm: MainViewModel) {
         val profile = (existing ?: RadioProfile(name = name, address = host, user = user.trim(), password = password)).copy(
             address = host, user = user.trim(), password = password, model = connectModel,
             controlPort = cp, serialPort = sp, audioPort = ap, gatewayComPort = if (gateway) com else 3,
-            useDefaultPorts = defaults,
+            useDefaultPorts = if (gateway) true else defaults,
         )
         pendingProfile = profile
         Ic705.configureModel(connectModel, saved.civAddr)
@@ -393,8 +394,12 @@ fun ConnectScreen(vm: MainViewModel) {
                         CompactField(user, { user = it }, "用户名", Modifier.weight(1f))
                         CompactField(password, { password = it }, "密码", Modifier.weight(1f), password = true)
                     }
-                    LoginToggle("默认端口", "50001 / 50002 / 50003", defaults) { defaults = it }
-                    if (!defaults) {
+                    if (RigModels.byId(modelId)?.id == RigModels.IC7300.id) {
+                        LoginToggle("默认端口", "IC-7300 网关固定使用 50001 / 50002 / 50003", true) { }
+                    } else {
+                        LoginToggle("默认端口", "50001 / 50002 / 50003", defaults) { defaults = it }
+                    }
+                    if (!defaults && RigModels.byId(modelId)?.id != RigModels.IC7300.id) {
                         Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                             PortField("控制", control, { control = it }, Modifier.weight(1f))
                             PortField("串口", serial, { serial = it }, Modifier.weight(1f))
@@ -431,7 +436,7 @@ fun ConnectScreen(vm: MainViewModel) {
                     if (busy) {
                         ArchPressable(onClick = {
                             IcomNet.disconnect()
-                            vm.updateSettings { it.copy(audio = AudioChoice.AUTO) }
+                            vm.updateSettings { it.copy(audio = AudioChoice.WIFI) }
                             busy = false
                             pendingProfile = null
                             pendingGeneration = 0L

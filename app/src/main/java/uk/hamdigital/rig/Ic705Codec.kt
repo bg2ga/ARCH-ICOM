@@ -74,6 +74,21 @@ internal object Ic705Codec {
     /** CI-V current meter calibration; the upper range depends on the radio model. */
     fun supplyCurrent(raw: Int, maxAmps: Float = 4f): Float = raw.coerceIn(0, 241) * maxAmps / 241f
 
+    data class VfoModeReply(
+        val modeByte: Int,
+        val dataOn: Boolean,
+        val filter: Int,
+    )
+
+    fun vfoModeReply(data: List<Int>): VfoModeReply? {
+        if (data.size < 4) return null
+        return VfoModeReply(
+            modeByte = data[1] and 0xFF,
+            dataOn = (data[2] and 0xFF) != 0,
+            filter = data[3] and 0xFF,
+        )
+    }
+
     data class VfoQueryContext(
         val epoch: Long,
         val selectedVfo: Int,
@@ -127,17 +142,30 @@ internal object Ic705Codec {
         else -> state
     }
 
-    fun withDualMode(state: RigState, targetVfo: Int, label: String, filterIndex: Int): RigState = when (targetVfo) {
-        0 -> state.copy(
-            modeA = label,
-            mode = if (state.selectedVfo == 0) label else state.mode,
-            filter = if (state.selectedVfo == 0) filterIndex else state.filter,
-        )
-        1 -> state.copy(
-            modeB = label,
-            mode = if (state.selectedVfo == 1) label else state.mode,
-            filter = if (state.selectedVfo == 1) filterIndex else state.filter,
-        )
-        else -> state
+    fun withDualMode(
+        state: RigState,
+        targetVfo: Int,
+        label: String,
+        dataOn: Boolean,
+        filter: Int,
+    ): RigState {
+        val stableFilter = filter.takeIf { it in 1..3 } ?: state.filter
+        return when (targetVfo) {
+            0 -> state.copy(
+                modeA = label,
+                dataA = dataOn,
+                mode = if (state.selectedVfo == 0) label else state.mode,
+                data = if (state.selectedVfo == 0) dataOn else state.data,
+                filter = if (state.selectedVfo == 0) stableFilter else state.filter,
+            )
+            1 -> state.copy(
+                modeB = label,
+                dataB = dataOn,
+                mode = if (state.selectedVfo == 1) label else state.mode,
+                data = if (state.selectedVfo == 1) dataOn else state.data,
+                filter = if (state.selectedVfo == 1) stableFilter else state.filter,
+            )
+            else -> state
+        }
     }
 }

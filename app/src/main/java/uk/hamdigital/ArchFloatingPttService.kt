@@ -15,9 +15,11 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -73,6 +75,7 @@ class ArchFloatingPttService : AccessibilityService() {
         }
 
         fun disableFromExit(ctx: Context) {
+            ExternalPtt.stop("退出远程控制")
             prefs(ctx).edit().putBoolean(KEY_SUPPRESSED, true).apply()
             live?.hideOverlay()
             ArchOverlayService.stop(ctx)
@@ -89,12 +92,19 @@ class ArchFloatingPttService : AccessibilityService() {
         super.onServiceConnected()
         live = this
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        serviceInfo = serviceInfo?.apply {
+            flags = flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+        }
         collectSettings()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
 
+    override fun onKeyEvent(event: KeyEvent): Boolean =
+        ExternalPtt.handleKeyEvent(event, "a11y") || super.onKeyEvent(event)
+
     override fun onInterrupt() {
+        ExternalPtt.stop("无障碍服务中断")
         overlay?.cancelPendingStart()
         emergencyStop()
         overlay?.setActive(false)

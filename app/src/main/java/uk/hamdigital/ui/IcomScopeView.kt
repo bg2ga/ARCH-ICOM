@@ -53,6 +53,15 @@ private fun scopePixel(value: Int): Int {
 }
 
 @Composable
+private fun ScopeChip(label: String, onClick: (() -> Unit)?) {
+    Surface(
+        shape = ArchPillShape,
+        color = Color.White.copy(alpha = if (onClick != null) 0.07f else 0.035f),
+        modifier = if (onClick != null) Modifier.clickable { onClick() } else Modifier,
+    ) { uk.hamdigital.ui.Text(label, color = if (onClick != null) Pal.Text2 else Pal.Dim, fontSize = 8.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, maxLines = 1, modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) }
+}
+
+@Composable
 fun IcomScopePanel(
     modifier: Modifier = Modifier,
     showLabels: Boolean = true,
@@ -64,6 +73,12 @@ fun IcomScopePanel(
     tuneLocked: Boolean = false,
     lockText: String? = null,
     onLockClick: (() -> Unit)? = null,
+    rfGainText: String? = null,
+    powerText: String? = null,
+    squelchText: String? = null,
+    onRfGainClick: (() -> Unit)? = null,
+    onPowerClick: (() -> Unit)? = null,
+    onSquelchClick: (() -> Unit)? = null,
     onSpanClick: (() -> Unit)? = null,
     onSpeedClick: (() -> Unit)? = null,
     onRefreshClick: (() -> Unit)? = null,
@@ -177,6 +192,9 @@ fun IcomScopePanel(
                 color = if (tuneLocked) Pal.Amber.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.07f),
                 modifier = if (onLockClick != null) Modifier.clickable { onLockClick() } else Modifier,
             ) { uk.hamdigital.ui.Text(lockText, color = if (tuneLocked) Pal.Amber else Pal.Text2, fontSize = 9.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) }
+            if (rfGainText != null) ScopeChip("RF " + rfGainText, onRfGainClick)
+            if (powerText != null) ScopeChip("PWR " + powerText, onPowerClick)
+            if (squelchText != null) ScopeChip("SQL " + squelchText, onSquelchClick)
             Spacer(Modifier.weight(1f))
             uk.hamdigital.ui.Text("${fps} FPS", color = Pal.Muted, fontSize = 9.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
             Surface(

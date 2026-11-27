@@ -49,6 +49,12 @@ class Ic705CodecTest {
         assertEquals(255, Ic705Codec.nrRaw(9))
     }
 
+    @Test fun levelPercentRoundTripsEveryDisplayedPercent() {
+        for (percent in 0..100) {
+            assertEquals(percent, Ic705Codec.levelPercent(Ic705Codec.rawFromPercent(percent)))
+        }
+    }
+
     @Test fun atuUsesIcomControlCommand() {
         assertArrayEquals(intArrayOf(0x1C, 0x01, 0x00), Ic705Codec.atuCommand(0))
         assertArrayEquals(intArrayOf(0x1C, 0x01, 0x01), Ic705Codec.atuCommand(1))
@@ -99,10 +105,37 @@ class Ic705CodecTest {
         assertEquals(0L, selectedA.freqAHz)
         assertEquals(439_525_000L, selectedA.freqBHz)
 
-        val selectedB = Ic705Codec.withDualMode(RigState(selectedVfo = 1, mode = "FM", modeB = "FM", filter = 1), 0, "USB", 2)
+        val selectedB = Ic705Codec.withDualMode(
+            RigState(selectedVfo = 1, mode = "FM", modeB = "FM", filter = 1),
+            0,
+            "USB",
+            dataOn = true,
+            filter = 2,
+        )
         assertEquals("USB", selectedB.modeA)
         assertEquals("FM", selectedB.modeB)
         assertEquals("FM", selectedB.mode)
         assertEquals(1, selectedB.filter)
+        assertEquals(true, selectedB.dataA)
+    }
+
+    @Test fun vfoModeReplyUsesModeDataAndFilterFieldsInIcomOrder() {
+        val reply = Ic705Codec.vfoModeReply(listOf(0x00, 0x01, 0x01, 0x03))
+        assertEquals(0x01, reply?.modeByte)
+        assertEquals(true, reply?.dataOn)
+        assertEquals(3, reply?.filter)
+        assertEquals(null, Ic705Codec.vfoModeReply(listOf(0x00, 0x01, 0x01)))
+    }
+
+    @Test fun dualModeReplyNeverTreatsDataByteAsFilter() {
+        val state = Ic705Codec.withDualMode(
+            RigState(selectedVfo = 0, mode = "USB", modeA = "USB", filter = 2),
+            0,
+            "USB",
+            dataOn = false,
+            filter = 3,
+        )
+        assertEquals(false, state.data)
+        assertEquals(3, state.filter)
     }
 }

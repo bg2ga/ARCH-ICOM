@@ -1,16 +1,27 @@
-*.iml
+# Build output and local configuration
 .gradle/
-/local.properties
-/.idea/
+**/build/
+**/.cxx/
+**/.externalNativeBuild/
+**/.kotlin/
+.idea/
+*.iml
+local.properties
+keystore.properties
+captures/
+dist/
+
+# Signing material and release packages
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.apk
+*.aab
+
+# Logs and editor backups
+*.log
+*.bak-*
+*.before-*
 .DS_Store
-/build/
-/app/build/
-/app/.cxx/
-/captures/
-.externalNativeBuild/
-.cxx/
-/keystore.properties
-# Release APKs (built files; rebuild with gradlew assembleRelease)
-/dist/
-/.kotlin/
-/tools/test/build/
+Thumbs.db

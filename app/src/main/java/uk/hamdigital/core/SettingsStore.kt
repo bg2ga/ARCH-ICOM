@@ -35,7 +35,7 @@ data class Settings(
     val wifiAudioPort: Int = 50003,
     val gatewayComPort: Int = 3,
     val useDefaultPorts: Boolean = true,
-    val autoConnect: Boolean = true,
+    val autoConnect: Boolean = false,
     val wifiUser: String = "",
     val wifiPass: String = "",
     val wsprUpload: Boolean = false,
@@ -46,7 +46,17 @@ data class Settings(
     val bandMemory: String = "",
     val frequencyStepHz: Int = 1000,
     val backgroundKeepAlive: Boolean = true,
-    val backgroundAudio: Boolean = false,
+    val backgroundAudio: Boolean = true,
+    val externalPttEnabled: Boolean = false,
+    val externalPttKeyCode: Int = 0,
+    val externalPttKeyName: String = "",
+    val externalPttReleaseKeyCode: Int = 0,
+    val externalPttReleaseKeyName: String = "",
+    val externalPttKeyMode: String = "hold",
+    val externalPttBackground: Boolean = false,
+    val externalPttA11yFallback: Boolean = true,
+    val externalPttBroadcastEnabled: Boolean = false,
+    val externalPttBroadcastPackage: String = "",
 )
 
 class SettingsStore(private val ctx: Context) {
@@ -75,13 +85,23 @@ class SettingsStore(private val ctx: Context) {
     private val kFrequencyStep = intPreferencesKey("frequency_step_hz")
     private val kBackgroundKeepAlive = booleanPreferencesKey("background_keep_alive")
     private val kBackgroundAudio = booleanPreferencesKey("background_audio")
+    private val kExternalPttEnabled = booleanPreferencesKey("external_ptt_enabled")
+    private val kExternalPttKeyCode = intPreferencesKey("external_ptt_key_code")
+    private val kExternalPttKeyName = stringPreferencesKey("external_ptt_key_name")
+    private val kExternalPttReleaseKeyCode = intPreferencesKey("external_ptt_release_key_code")
+    private val kExternalPttReleaseKeyName = stringPreferencesKey("external_ptt_release_key_name")
+    private val kExternalPttKeyMode = stringPreferencesKey("external_ptt_key_mode")
+    private val kExternalPttBackground = booleanPreferencesKey("external_ptt_background")
+    private val kExternalPttA11yFallback = booleanPreferencesKey("external_ptt_a11y_fallback")
+    private val kExternalPttBroadcastEnabled = booleanPreferencesKey("external_ptt_broadcast_enabled")
+    private val kExternalPttBroadcastPackage = stringPreferencesKey("external_ptt_broadcast_package")
 
     val flow: Flow<Settings> = ctx.store.data.map { it.toSettings() }
 
     private fun Preferences.toSettings(): Settings = Settings(
         callsign = this[kCall] ?: "",
         locator = this[kLoc] ?: "",
-        audio = AudioChoice.entries.firstOrNull { it.name == this[kAudio] } ?: AudioChoice.WIFI,
+        audio = AudioChoice.WIFI,
         rigModel = this[kModel] ?: RigModels.AUTO,
         civAddr = this[kCiv] ?: 0xA4,
         txLevel = this[kTxLevel] ?: 30,
@@ -92,7 +112,7 @@ class SettingsStore(private val ctx: Context) {
         wifiAudioPort = this[kWAud] ?: 50003,
         gatewayComPort = (this[kGatewayCom] ?: 3).coerceIn(1, 255),
         useDefaultPorts = this[kWDefault] ?: true,
-        autoConnect = this[kAutoConnect] ?: true,
+        autoConnect = this[kAutoConnect] ?: false,
         wifiUser = this[kWUser] ?: "",
         wifiPass = "",
         wsprUpload = this[kWsprUp] ?: false,
@@ -103,7 +123,17 @@ class SettingsStore(private val ctx: Context) {
         bandMemory = this[kBandMemory] ?: "",
         frequencyStepHz = (this[kFrequencyStep] ?: 1000).coerceIn(1, 25_000),
         backgroundKeepAlive = this[kBackgroundKeepAlive] ?: true,
-        backgroundAudio = this[kBackgroundAudio] ?: false,
+        backgroundAudio = this[kBackgroundAudio] ?: true,
+        externalPttEnabled = this[kExternalPttEnabled] ?: false,
+        externalPttKeyCode = this[kExternalPttKeyCode] ?: 0,
+        externalPttKeyName = this[kExternalPttKeyName] ?: "",
+        externalPttReleaseKeyCode = this[kExternalPttReleaseKeyCode] ?: 0,
+        externalPttReleaseKeyName = this[kExternalPttReleaseKeyName] ?: "",
+        externalPttKeyMode = this[kExternalPttKeyMode] ?: "hold",
+        externalPttBackground = this[kExternalPttBackground] ?: false,
+        externalPttA11yFallback = this[kExternalPttA11yFallback] ?: true,
+        externalPttBroadcastEnabled = this[kExternalPttBroadcastEnabled] ?: false,
+        externalPttBroadcastPackage = this[kExternalPttBroadcastPackage] ?: "",
     )
 
     private fun MutablePreferences.write(s: Settings) {
@@ -111,7 +141,7 @@ class SettingsStore(private val ctx: Context) {
         this[kLoc] = s.locator.trim().let {
             if (it.length >= 4) it.take(2).uppercase() + it.drop(2).take(2) + it.drop(4).lowercase() else it.uppercase()
         }
-        this[kAudio] = s.audio.name
+        this[kAudio] = AudioChoice.WIFI.name
         this[kModel] = s.rigModel
         this[kCiv] = s.civAddr
         this[kTxLevel] = s.txLevel
@@ -134,6 +164,16 @@ class SettingsStore(private val ctx: Context) {
         this[kFrequencyStep] = s.frequencyStepHz.coerceIn(1, 25_000)
         this[kBackgroundKeepAlive] = s.backgroundKeepAlive
         this[kBackgroundAudio] = s.backgroundAudio
+        this[kExternalPttEnabled] = s.externalPttEnabled
+        this[kExternalPttKeyCode] = s.externalPttKeyCode
+        this[kExternalPttKeyName] = s.externalPttKeyName
+        this[kExternalPttReleaseKeyCode] = s.externalPttReleaseKeyCode
+        this[kExternalPttReleaseKeyName] = s.externalPttReleaseKeyName
+        this[kExternalPttKeyMode] = if (s.externalPttKeyMode == "toggle") "toggle" else "hold"
+        this[kExternalPttBackground] = s.externalPttBackground
+        this[kExternalPttA11yFallback] = s.externalPttA11yFallback
+        this[kExternalPttBroadcastEnabled] = s.externalPttBroadcastEnabled
+        this[kExternalPttBroadcastPackage] = s.externalPttBroadcastPackage.trim()
     }
 
     /** One-time bridge for builds that stored the WiFi password in DataStore before RadioProfiles existed. */

@@ -109,15 +109,13 @@ fun ModeFrame(
 class RxState { var error by mutableStateOf<String?>(null); var running by mutableStateOf(false) } // what went wrong / capturing
 
 @Composable
-fun rememberRx(rate: Int, block: Int, choice: AudioChoice, monitorWifi: Boolean = true, sink: (ShortArray, Int) -> Unit): RxState {
+fun rememberRx(rate: Int, block: Int, monitorWifi: Boolean = true, keepInBackground: Boolean = false, sink: (ShortArray, Int) -> Unit): RxState {
     val ctx = LocalContext.current
     val st = remember { RxState() }
     val audioOwner = remember { Any() }
-    val usbPresent = remember(choice) { AudioIn.usbInput(ctx) != null }
-    val wifiLoggedIn by uk.hamdigital.rig.IcomNet.loginState.collectAsStateWithLifecycle()
-    val actualChoice = if (wifiLoggedIn || uk.hamdigital.rig.IcomNet.loggedIn) AudioChoice.WIFI else choice
-    val useWifi = actualChoice == AudioChoice.WIFI || (actualChoice == AudioChoice.AUTO && uk.hamdigital.rig.IcomNet.loggedIn)
-    val monitorRx = monitorWifi && (useWifi || actualChoice == AudioChoice.USB || (actualChoice == AudioChoice.AUTO && usbPresent))
+    val actualChoice = AudioChoice.WIFI
+    val useWifi = true
+    val monitorRx = monitorWifi
     fun go(use: AudioChoice) {
         val monitored: (ShortArray, Int) -> Unit = { b, n ->
             if (monitorRx) AudioOut.writePcm(b, n, rate)
@@ -134,9 +132,11 @@ fun rememberRx(rate: Int, block: Int, choice: AudioChoice, monitorWifi: Boolean 
         if (useWifi || AudioIn.allowed(ctx)) go(actualChoice)
         else ask.launch(android.Manifest.permission.RECORD_AUDIO)
         onDispose {
-            AudioIn.stop(st)
-            st.running = false
-            if (monitorRx) AudioOut.close(audioOwner)
+            if (!keepInBackground) {
+                AudioIn.stop(st)
+                st.running = false
+                if (monitorRx) AudioOut.close(audioOwner)
+            }
         }
     }
     return st

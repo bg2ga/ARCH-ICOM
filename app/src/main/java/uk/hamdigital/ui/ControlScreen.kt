@@ -78,6 +78,12 @@ internal data class SavedChannel(
 )
 private data class BandMemoryEntry(val hz: Long, val modeCode: Int, val data: Boolean)
 internal data class MainModeChoice(val label: String, val code: Int, val data: Boolean)
+private enum class LevelControl(val title: String, val description: String) {
+    RF_GAIN("RF 增益", "接收前端增益，0% 最小，100% 最大"),
+    POWER("发射功率", "发射功率百分比，受所选机型的功率上限约束"),
+    SQUELCH("静噪", "静噪门限，0% 最灵敏，100% 最强"),
+}
+
 internal val MAIN_MODES = listOf(
     MainModeChoice("USB", 0x01, false), MainModeChoice("LSB", 0x00, false),
     MainModeChoice("AM", 0x02, false), MainModeChoice("FM", 0x05, false),
@@ -98,8 +104,7 @@ fun ControlScreen(vm: MainViewModel) {
     val model by Ic705.model.collectAsStateWithLifecycle()
     val bandPresets = remember(model) { BandPlan.presetsFor(model) }
     val wifiLogin by IcomNet.loginState.collectAsStateWithLifecycle()
-    val rxChoice = if (wifiLogin) AudioChoice.WIFI else settings.audio
-    val rx = rememberRx(12000, 240, rxChoice, monitorWifi = false) { b, n -> AudioOut.write12k(b, n) }
+    val rx = rememberRx(12000, 240, monitorWifi = false, keepInBackground = settings.backgroundAudio) { b, n -> AudioOut.write12k(b, n) }
     val audioOwner = remember { Any() }
     val latency by IcomNet.latencyMs.collectAsStateWithLifecycle()
     var lossPercent by remember { mutableFloatStateOf(0f) }
@@ -113,9 +118,9 @@ fun ControlScreen(vm: MainViewModel) {
             delay(1000)
         }
     }
-    DisposableEffect(Unit) {
+    DisposableEffect(settings.backgroundAudio) {
         AudioOut.open(audioOwner)
-        onDispose { AudioOut.close(audioOwner) }
+        onDispose { if (!settings.backgroundAudio) AudioOut.close(audioOwner) }
     }
     LaunchedEffect(rig.link) {
         while (rig.link == RigState.Link.CONNECTED) {
@@ -130,7 +135,8 @@ fun ControlScreen(vm: MainViewModel) {
     }
     var spectrumPreviewHz by remember { mutableStateOf<Long?>(null) }
     var spectrumLocked by rememberSaveable { mutableStateOf(false) }
-    var levelsLocked by rememberSaveable { mutableStateOf(true) }
+    var levelDialog by remember { mutableStateOf<LevelControl?>(null) }
+    var stableFilter by rememberSaveable { mutableIntStateOf(0) }
     var frequencyEntryVfo by rememberSaveable { mutableStateOf<Int?>(null) }
     var frequencyEntryText by rememberSaveable { mutableStateOf("") }
     var frequencyEntryMode by remember { mutableStateOf<MainModeChoice?>(null) }
@@ -161,6 +167,8 @@ fun ControlScreen(vm: MainViewModel) {
     val displayBHz = if (rig.selectedVfo == 1) spectrumPreviewHz ?: bHz else bHz
     val displayedMeterMode = if (transmitting && meterMode == 0) 1 else meterMode
     val ctx = LocalContext.current
+    LaunchedEffect(rig.link) { if (rig.link != RigState.Link.CONNECTED) stableFilter = 0 }
+    LaunchedEffect(rig.filter) { if (rig.filter in 1..3) stableFilter = rig.filter }
 
     fun finishRemoteApp() {
         IcomNet.suppressAutoLogin()
@@ -308,6 +316,22 @@ fun ControlScreen(vm: MainViewModel) {
         dismissButton = { TextButton({ saveChannelDialog = false }) { uk.hamdigital.ui.Text("取消") } },
     )
 
+    levelDialog?.let { control ->
+        val initial = when (control) {
+            LevelControl.RF_GAIN -> if (rig.rfGain >= 0) percentValue(rig.rfGain) else 0
+            LevelControl.POWER -> if (rig.power >= 0) percentValue(rig.power) else 0
+            LevelControl.SQUELCH -> if (rig.sql >= 0) percentValue(rig.sql) else 0
+        }
+        LevelSliderDialog(control, initial, onDismiss = { levelDialog = null }) { percent ->
+            when (control) {
+                LevelControl.RF_GAIN -> Ic705.setRfGain(rawFromPercent(percent))
+                LevelControl.POWER -> Ic705.setPower(rawFromPercent(percent))
+                LevelControl.SQUELCH -> Ic705.setSquelch(rawFromPercent(percent))
+            }
+            levelDialog = null
+        }
+    }
+
     if (powerOffAsk) AlertDialog(
         onDismissRequest = { powerOffAsk = false },
         title = { uk.hamdigital.ui.Text("软关机") },
@@ -434,16 +458,19 @@ fun ControlScreen(vm: MainViewModel) {
                             modifier = Modifier.weight(1f), onSelect = { selectVfo(1) }, onFrequency = { openFrequencyEntry(1) }, onMode = { openModeMenu(1) },
                         )
                     }
-                    Row(Modifier.fillMaxWidth().padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        uk.hamdigital.ui.Text(rig.modeText.ifBlank { "未连接" }, color = if (connected) Pal.Cyan else Pal.Amber, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        if (rig.filter >= 1) uk.hamdigital.ui.Text("FIL ${rig.filter}", color = Pal.Muted, fontSize = 10.sp)
-                        if (model.receivers > 1) uk.hamdigital.ui.Text(if (rig.dualWatch == 1) "双频接收" else "双频待机", color = if (rig.dualWatch == 1) Pal.Green else Pal.Muted, fontSize = 10.sp)
+                    Row(Modifier.fillMaxWidth().padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Box(Modifier.widthIn(min = 28.dp)) { uk.hamdigital.ui.Text(rig.modeText.ifBlank { "—" }, color = if (connected) Pal.Cyan else Pal.Amber, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+                        Box(Modifier.width(30.dp)) {
+                            val filterAvailable = connected && supportsFilter(rig) && stableFilter in 1..3
+                            uk.hamdigital.ui.Text(if (filterAvailable) "FIL $stableFilter" else "—", color = Pal.Muted, fontSize = 10.sp, maxLines = 1)
+                        }
                         val topMeterRaw = if (transmitting) rig.powerMeter else rig.sMeter
                         val topMeterMode = if (transmitting) 1 else 0
-                        if (topMeterRaw >= 0) uk.hamdigital.ui.Text(meterText(topMeterRaw, topMeterMode, model, rig.freqHz), color = if (!transmitting && topMeterRaw > 120) Pal.Red else Pal.Text2, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                        if (rig.swrMeter >= 0) {
-                            val swr = interpolate(rig.swrMeter, listOf(0 to 1f, 48 to 1.5f, 80 to 2f, 120 to 3f, 240 to 6f))
-                            uk.hamdigital.ui.Text("SWR %.1f".format(swr), color = if (swr >= 2f) Pal.Red else if (swr >= 1.5f) Pal.Amber else Pal.Text2, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                        Box(Modifier.width(42.dp)) { uk.hamdigital.ui.Text(if (connected && topMeterRaw >= 0) meterText(topMeterRaw, topMeterMode, model, rig.freqHz) else "—", color = if (!transmitting && topMeterRaw > 120) Pal.Red else Pal.Text2, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1) }
+                        Box(Modifier.width(48.dp)) {
+                            val swrRaw = if (connected) rig.swrMeter else -1
+                            val swr = if (swrRaw >= 0) interpolate(swrRaw, listOf(0 to 1f, 48 to 1.5f, 80 to 2f, 120 to 3f, 240 to 6f)) else -1f
+                            uk.hamdigital.ui.Text(if (swr >= 0f) "SWR %.1f".format(swr) else "SWR —", color = if (swr >= 2f) Pal.Red else if (swr >= 1.5f) Pal.Amber else Pal.Text2, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
                         }
                         Spacer(Modifier.weight(1f))
                         FrequencyStepControl(
@@ -469,6 +496,12 @@ fun ControlScreen(vm: MainViewModel) {
                         tuneLocked = spectrumLocked,
                         lockText = if (spectrumLocked) "已锁定" else "锁定",
                         onLockClick = { spectrumLocked = !spectrumLocked },
+                        rfGainText = if (rig.rfGain >= 0) percentValue(rig.rfGain).toString() else "—",
+                        powerText = if (rig.power >= 0) percentValue(rig.power).toString() else "—",
+                        squelchText = if (rig.sql >= 0) percentValue(rig.sql).toString() else "—",
+                        onRfGainClick = if (controlsEnabled) ({ levelDialog = LevelControl.RF_GAIN }) else null,
+                        onPowerClick = if (controlsEnabled) ({ levelDialog = LevelControl.POWER }) else null,
+                        onSquelchClick = if (controlsEnabled) ({ levelDialog = LevelControl.SQUELCH }) else null,
                         onSpanClick = if (controlsEnabled) ({ Ic705.setScopeSpan(nextScopeSpan(rig.scopeSpan)) }) else null,
                         onSpeedClick = if (controlsEnabled) ({ Ic705.setScopeSpeed(when (rig.scopeSpeed) { 0 -> 1; 1 -> 2; else -> 0 }) }) else null,
                         onRefreshClick = {
@@ -519,32 +552,6 @@ fun ControlScreen(vm: MainViewModel) {
                     }
                     if (visibleChannels.size < channels.size) {
                         TextButton({ channelsShown += 40 }, enabled = controlsEnabled) { uk.hamdigital.ui.Text("显示更多频道", color = Pal.Cyan, fontSize = 11.sp) }
-                    }
-                }
-            }
-
-            ArchCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(8.dp)) {
-                Column {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        RotaryKnob("RF 增益", if (rig.rfGain >= 0) percentValue(rig.rfGain) else 0, 0..100,
-                            if (rig.rfGain >= 0) percentValue(rig.rfGain).toString() else "—", { Ic705.setRfGain(rawFromPercent(it)) }, controlsEnabled && !levelsLocked, Modifier.weight(1f))
-                        RotaryKnob("静噪 SQL", if (rig.sql >= 0) percentValue(rig.sql) else 0, 0..100,
-                            if (rig.sql >= 0) percentValue(rig.sql).toString() else "—", { Ic705.setSquelch(rawFromPercent(it)) }, controlsEnabled && !levelsLocked, Modifier.weight(1f))
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        RotaryKnob("发射功率", if (rig.power >= 0) percentValue(rig.power) else 0, 0..100,
-                            if (rig.power >= 0) percentValue(rig.power).toString() else "—", { Ic705.setPower(rawFromPercent(it)) }, controlsEnabled && !levelsLocked, Modifier.weight(1f))
-                        RotaryKnob("NR 降噪", if (rig.nrLevel >= 0) nrValue(rig.nrLevel) else 0, 0..9,
-                            if (rig.nr > 0 && rig.nrLevel > 0) nrValue(rig.nrLevel).toString() else "0", { Ic705.setNrLevel(rawFromNr(it)) }, controlsEnabled && !levelsLocked, Modifier.weight(1f))
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton({ Ic705.restoreBaselineLevels() }, enabled = controlsEnabled, modifier = Modifier.weight(1.1f)) { uk.hamdigital.ui.Text("恢复连接时数值", fontSize = 10.sp, maxLines = 1) }
-                        TextButton(
-                            onClick = { levelsLocked = !levelsLocked },
-                            enabled = controlsEnabled,
-                            modifier = Modifier.weight(0.8f),
-                        ) { uk.hamdigital.ui.Text(if (levelsLocked) "锁定" else "已解锁", color = if (levelsLocked) Pal.Amber else Pal.Green, fontSize = 11.sp) }
-                        TextButton({ Ic705.resetLevels() }, enabled = controlsEnabled, modifier = Modifier.weight(1.1f)) { uk.hamdigital.ui.Text("恢复安全值", fontSize = 10.sp, maxLines = 1) }
                     }
                 }
             }
@@ -819,7 +826,7 @@ private fun ChoiceGrid(items: List<ControlChoice>, columns: Int = 4, enabled: Bo
     val shown = if (enabled) items else items.map { it.copy(enabled = false) }
     Column(modifier.fillMaxWidth()) {
         shown.chunked(columns).forEach { row ->
-            Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth().padding(top = 1.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 row.forEach { item -> ControlChoiceCell(item, Modifier.weight(1f)) }
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
@@ -1250,85 +1257,27 @@ private fun interpolate(raw: Int, points: List<Pair<Int, Float>>): Float {
 }
 
 @Composable
-private fun RotaryKnob(
-    label: String, value: Int, range: IntRange, valueText: String,
-    onCommit: (Int) -> Unit, enabled: Boolean, modifier: Modifier = Modifier,
-) {
-    val min = range.first
-    val max = range.last
-    var local by remember { mutableIntStateOf(value.coerceIn(min, max)) }
-    var holdUntil by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(value, min, max) { if (System.currentTimeMillis() > holdUntil) local = value.coerceIn(min, max) }
-    fun commit(n: Int) {
-        local = n.coerceIn(min, max)
-        holdUntil = System.currentTimeMillis() + 1500L
-        if (enabled) onCommit(local)
-    }
-    Column(modifier.fillMaxWidth().padding(horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            uk.hamdigital.ui.Text(label, color = if (enabled) Pal.Text2 else Pal.Dim, fontSize = 10.sp, maxLines = 1)
-            uk.hamdigital.ui.Text(valueText, color = if (enabled) Color(0xFFFFD89A) else Pal.Dim, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            KnobButton("−", enabled) { commit(local - 1) }
-            Box(Modifier.size(66.dp).pointerInput(enabled, min, max) {
-                if (enabled) detectDragGestures(
-                    onDragEnd = { commit(local) },
-                    onDrag = { change, drag ->
-                        change.consume()
-                        val delta = ((-drag.y + drag.x) / 7f).roundToInt()
-                        if (delta != 0) {
-                            local = (local + delta).coerceIn(min, max)
-                            holdUntil = System.currentTimeMillis() + 1500L
-                        }
-                    },
-                )
-            }, contentAlignment = Alignment.Center) {
-                Canvas(Modifier.fillMaxSize()) {
-                    val radius = size.minDimension / 2f - 7.dp.toPx()
-                    val center = center
-                    val ratio = (local - min).toDouble() / (max - min).coerceAtLeast(1)
-                    val angle = Math.toRadians(135.0 + 270.0 * ratio)
-                    drawCircle(Color(0x66000000), radius + 4.dp.toPx(), center + Offset(0f, 4.dp.toPx()))
-                    drawCircle(brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFFE6E8EC), Color(0xFF6C727C), Color(0xFF1B1E24)),
-                        center = center - Offset(radius * 0.35f, radius * 0.40f), radius = radius * 1.65f,
-                    ), radius = radius, center = center)
-                    drawCircle(Color.White.copy(alpha = 0.28f), radius, center, style = Stroke(width = 1.2.dp.toPx()))
-                    for (k in 0..24) {
-                        val a = Math.toRadians(135.0 + 270.0 * k / 24.0)
-                        val outer = radius + 2.dp.toPx()
-                        val inner = radius + if (k % 6 == 0) 6.dp.toPx() else 4.dp.toPx()
-                        val p1 = Offset(center.x + cos(a).toFloat() * outer, center.y + sin(a).toFloat() * outer)
-                        val p2 = Offset(center.x + cos(a).toFloat() * inner, center.y + sin(a).toFloat() * inner)
-                        drawLine(if (k % 6 == 0) Color(0xFFBFCBCD) else Color(0xFF697477), p1, p2, if (k % 6 == 0) 1.3f else 0.7f, StrokeCap.Round)
-                    }
-                    drawCircle(brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFF3A3F49), Color(0xFF12151A), Color(0xFF05070A)),
-                        center = center - Offset(radius * 0.20f, radius * 0.20f), radius = radius * 0.9f,
-                    ), radius = radius * 0.69f, center = center)
-                    drawCircle(Color(0xFF060809), radius * 0.48f, center, style = Stroke(width = 1.dp.toPx()))
-                    val start = Offset(center.x + cos(angle).toFloat() * radius * 0.10f, center.y + sin(angle).toFloat() * radius * 0.10f)
-                    val tip = Offset(center.x + cos(angle).toFloat() * radius * 0.59f, center.y + sin(angle).toFloat() * radius * 0.59f)
-                    drawLine(Color(0xFF071013), start, tip, 4.dp.toPx(), StrokeCap.Round)
-                    drawLine(Pal.Cyan, start, tip, 2.dp.toPx(), StrokeCap.Round)
-                    drawCircle(Color.White, 1.6.dp.toPx(), tip)
+private fun LevelSliderDialog(control: LevelControl, initialPercent: Int, onDismiss: () -> Unit, onApply: (Int) -> Unit) {
+    var value by remember(control, initialPercent) { mutableFloatStateOf(initialPercent.coerceIn(0, 100).toFloat()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { uk.hamdigital.ui.Text(control.title + "  " + value.toInt() + "%", color = Pal.Text, fontWeight = FontWeight.Bold) },
+        text = {
+            Column {
+                uk.hamdigital.ui.Text(control.description, color = Pal.Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                Spacer(Modifier.height(10.dp))
+                Slider(value, { value = it }, valueRange = 0f..100f, steps = 99)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    uk.hamdigital.ui.Text("0%", color = Pal.Muted, fontSize = 10.sp)
+                    uk.hamdigital.ui.Text("100%", color = Pal.Muted, fontSize = 10.sp)
                 }
             }
-            KnobButton("+", enabled) { commit(local + 1) }
-        }
-    }
+        },
+        confirmButton = { TextButton({ onApply(value.toInt()) }) { uk.hamdigital.ui.Text("应用", color = Pal.Cyan) } },
+        dismissButton = { TextButton(onDismiss) { uk.hamdigital.ui.Text("取消") } },
+    )
 }
 
-@Composable
-private fun KnobButton(text: String, enabled: Boolean, onClick: () -> Unit) {
-    ArchPressable(onClick = onClick, enabled = enabled, modifier = Modifier.width(27.dp).height(32.dp), contentAlignment = Alignment.Center) {
-        Box(
-            Modifier.fillMaxSize().clip(ArchControlShape).background(Pal.Surface2).border(1.dp, Pal.Border, ArchControlShape),
-            contentAlignment = Alignment.Center,
-        ) { uk.hamdigital.ui.Text(text, color = if (enabled) Pal.Text else Pal.Dim, fontSize = 16.sp, fontWeight = FontWeight.Medium) }
-    }
-}
 
 internal fun scopeSpanLabel(index: Int): String = listOf("±2.5k", "±5k", "±10k", "±25k", "±50k", "±100k", "±250k", "±500k").getOrNull(index) ?: "—"
 

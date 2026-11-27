@@ -133,6 +133,14 @@ object AudioIn {
         }
     }
 
+    /** Stop all receive capture when the user actually exits the app. */
+    @Synchronized
+    fun shutdown() {
+        lastCapture = null
+        backgroundPaused = false
+        stopNow()
+    }
+
     /** Stop phone-side microphone/USB capture while the app is in the background. WiFi audio is not recorded here. */
     fun pauseForBackground() {
         if (wifi || !running) return

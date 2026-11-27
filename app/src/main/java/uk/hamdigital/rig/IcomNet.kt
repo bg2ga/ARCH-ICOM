@@ -27,7 +27,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import uk.hamdigital.audio.AudioIn
 import uk.hamdigital.audio.GatewayAudioReceiver
 import uk.hamdigital.icom.IComWifiRig
+import uk.hamdigital.icom.IcomCivUdp
 import uk.hamdigital.icom.IcomScopeAssembler
+import uk.hamdigital.icom.IcomUdpBase
 import uk.hamdigital.icom.WifiRig
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -37,6 +39,12 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.schedule
+
+private fun IcomUdpBase?.recoveryCheckpoint(innerSeq: Short = 0, civAddress: Int = 0): IcomStreamCheckpoint? {
+    val udp = this ?: return null
+    if (udp.localId == 0 || udp.remoteId == 0 || udp.localPort !in 1..65535 || udp.rigPort !in 1..65535) return null
+    return IcomStreamCheckpoint(udp.localId, udp.remoteId, udp.localPort, udp.rigPort, udp.trackedSeq, innerSeq, civAddress)
+}
 
 internal enum class NetworkRoutePreference { DEFAULT, WIFI }
 
@@ -126,6 +134,7 @@ object IcomNet {
     @Volatile private var resumeProbeDeadlineMs = 0L
     @Volatile private var backgroundTransportErrorMs = 0L
     private var pttSafety: Timer? = null
+    @Volatile private var appContext: Context? = null
     private val connectionGeneration = AtomicLong(0L)
     private val openingGeneration = AtomicLong(0L)
 
@@ -134,6 +143,7 @@ object IcomNet {
                 civPort: Int = 50002, audioPort: Int = 50003, powerOn: Boolean = false,
                 modelId: String = uk.hamdigital.core.RigModels.AUTO): Long {
         if (ip.isBlank()) { status.value = "请输入电台的 IP 地址或域名"; return 0L }
+        appContext = ctx.applicationContext
         if (!Ic705.configureModel(modelId, Ic705.civAddress)) {
             status.value = "上一会话仍在释放，请稍候再登录"
             return 0L
@@ -169,9 +179,10 @@ object IcomNet {
         latencyMs.value = -1L
         civQueryNs = 0L
         val gateway = modelId == uk.hamdigital.core.RigModels.IC7300.id
-        target = Target(ip.trim(), port, user, password, civPort, audioPort, generation, gateway); retries = 0; nextTryMs = 0; retryPaused = false
+        val effective = effectiveIcomPorts(modelId, port, civPort, audioPort)
+        target = Target(ip.trim(), effective.control, user, password, effective.serial, effective.audio, generation, gateway)
+        retries = 0; nextTryMs = 0; retryPaused = false
         uk.hamdigital.RadioService.linkTargetChanged(true)
-        openingGeneration.set(0L)
         watchWifi(ctx.applicationContext)
         Thread({ open() }, "icom-open").start()
         if (watchdog == null) {
@@ -231,7 +242,14 @@ object IcomNet {
         uk.hamdigital.RadioService.linkTargetChanged(false)
         forceUnkey()
         Ic705.netConnected(false, "WiFi 连接已关闭")
-        close("WiFi 连接已关闭", then, generation, stop = true)
+        val app = appContext
+        val disconnectedTarget = target
+        close("WiFi 连接已关闭", {
+            if (app != null && disconnectedTarget != null) {
+                IcomSessionRecovery.clear(app, disconnectedTarget.ip, disconnectedTarget.port)
+            }
+            then?.invoke()
+        }, generation, stop = true)
     }
 
     private fun isPrivateAddress(address: InetAddress): Boolean =
@@ -292,7 +310,8 @@ object IcomNet {
         val t = target ?: return
         if (retryPaused) return
         if (connectionGeneration.get() != t.generation) return
-        if (!openingGeneration.compareAndSet(0L, t.generation)) return
+        val previousOpening = openingGeneration.getAndSet(t.generation)
+        if (previousOpening == t.generation) return
         try {
             val resolved = resolveTarget(t.ip)
             synchronized(lifecycleLock) {
@@ -332,7 +351,14 @@ object IcomNet {
         }
         activeNetwork = w
         activeRouteUsesWifi = !onVpn && w == wifiNetwork
-        status.value = if (retries == 0) "正在直连 ${t.ip}…" else "正在直连 ${t.ip}（第 ${retries + 1} 次）…"
+        val previousReleased = appContext?.let {
+            IcomSessionRecovery.releasePrevious(it, t.ip, resolved.endpoint, t.port, w)
+        } == true
+        status.value = when {
+            previousReleased -> "正在释放上次异常会话并连接 ${t.ip}…"
+            retries == 0 -> "正在直连 ${t.ip}…"
+            else -> "正在直连 ${t.ip}（第 ${retries + 1} 次）…"
+        }
         if (uk.hamdigital.BuildConfig.DEBUG) Log.d(TAG, "open ${t.ip}:${t.port} try ${retries + 1}")
         val r = IComWifiRig(resolved.endpoint, t.port, t.user, t.password, t.civPort, t.audioPort, w, t.gatewayMode)
         r.setSurviveBackgroundTransportErrors(appBackground)
@@ -373,6 +399,7 @@ object IcomNet {
                     authSucceeded = true
                     authSucceededMs = System.currentTimeMillis()
                 }
+                if (!loggedIn) saveSessionCheckpoint(t, r)
                 if (!loggedIn && civReady(r)) markLoggedIn(t, r, msg)
                 if (!loggedIn) status.value = "认证成功，正在等待串口/音频通道…"
             } else if (msg == IComWifiRig.TRANSIENT_BACKGROUND_NETWORK) {
@@ -388,6 +415,7 @@ object IcomNet {
                     authAcceptedGeneration.value = t.generation
                 }
                 if (!loggedIn) {
+                    saveSessionCheckpoint(t, r)
                     status.value = msg
                     loginState.value = false
                     scope.value = null
@@ -409,6 +437,8 @@ object IcomNet {
                 if (msg.contains("认证未通过")) {
                     retryPaused = true
                     nextTryMs = Long.MAX_VALUE
+                } else if (msg.contains("拒绝传输会话") || msg.contains("0x50")) {
+                    scheduleRetry(fast = true)
                 } else {
                     scheduleRetry()
                 }
@@ -418,6 +448,7 @@ object IcomNet {
             override fun onReceivedCivData(data: ByteArray) {
                 if (r === rig && target === t && connectionGeneration.get() == t.generation) {
                     lastCivMs = System.currentTimeMillis(); civSeen = true; observeCivLatency(data); parseScope(data); Ic705.netFrame(data)
+                    touchSessionCheckpoint(t, r)
                 }
             }
             override fun onReceivedWaveData(data: ByteArray) {
@@ -429,6 +460,7 @@ object IcomNet {
                     val s = ShortArray(n) { i -> ((data[2 * i].toInt() and 0xFF) or (data[2 * i + 1].toInt() shl 8)).toShort() }
                     AudioIn.netAudio(s, n, 48000)
                 }
+                touchSessionCheckpoint(t, r)
                 if (!loggedIn) markLoggedIn(t, r, "电台传输通道已就绪")
             }
         })
@@ -438,13 +470,19 @@ object IcomNet {
                 return
             }
             rig = r
+            closing = false
             startedMs = System.currentTimeMillis()
             loggedIn = false
             loginState.value = false
             authSucceeded = false
             authSucceededMs = 0L
         }
-        Thread({ try { r.start() } catch (e: Exception) {
+        Thread({
+            if (target !== t || connectionGeneration.get() != t.generation || rig !== r || closing) {
+                runCatching { r.close() }
+                return@Thread
+            }
+            try { r.start() } catch (e: Exception) {
             val why = "连接失败：" + (e.message ?: "未知错误")
             status.value = why
             if (r === rig) closeNow(why, expected = r)
@@ -464,12 +502,53 @@ object IcomNet {
             Ic705.applyDetectedCivAddress(address)
             it.setCivAddress(address)
         }
+        saveSessionCheckpoint(t, r)
         retries = 0; retryPaused = false; civSeen = false; startedMs = System.currentTimeMillis(); lastCivMs = System.currentTimeMillis()
         backgroundTransportErrorMs = 0L
         synchronized(pttLock) { if (r === rig && target != null) closing = false }
         Ic705.netConnected(true)
         if (powerOnAfterLogin) startPowerWake(t, r)
         Thread({ try { Thread.sleep(1200); if (r === rig && !closing && target?.generation == t.generation) enableScope(r, t.generation) } catch (_: Exception) { } }, "icom-scope-on").start()
+    }
+
+    private fun touchSessionCheckpoint(t: Target, r: IComWifiRig) {
+        val control = r.controlUdp ?: return
+        appContext?.let {
+            IcomSessionRecovery.touch(
+                it,
+                t.ip,
+                t.port,
+                control.localId,
+                control.remoteId,
+                control.localToken,
+                control.rigToken,
+                control.trackedSeq,
+                control.innerSeq,
+                pttRequested,
+                control.civUdp?.let { it.recoveryCheckpoint(it.civSeq, it.civAddress.toInt() and 0xFF) },
+                control.audioUdp?.recoveryCheckpoint(),
+            )
+        }
+    }
+
+    private fun saveSessionCheckpoint(t: Target, r: IComWifiRig) {
+        val context = appContext ?: return
+        val control = r.controlUdp ?: return
+        IcomSessionRecovery.record(
+            context,
+            t.ip,
+            t.port,
+            control.localId,
+            control.remoteId,
+            control.localPort,
+            control.localToken,
+            control.rigToken,
+            control.trackedSeq,
+            control.innerSeq,
+            pttRequested,
+            control.civUdp?.let { it.recoveryCheckpoint(it.civSeq, it.civAddress.toInt() and 0xFF) },
+            control.audioUdp?.recoveryCheckpoint(),
+        )
     }
 
     private fun close(why: String?, then: (() -> Unit)? = null, expectedGeneration: Long? = null, stop: Boolean = false) {
@@ -594,10 +673,14 @@ object IcomNet {
         }
     }
 
-    private fun scheduleRetry() {
+    private fun scheduleRetry(fast: Boolean = false) {
         retries++
-        val exponent = minOf(retries - 1, 4)
-        val delay = minOf(5_000L * (1L shl exponent), 60_000L)
+        val delay = if (fast) {
+            1_000L
+        } else {
+            val exponent = minOf(retries - 1, 4)
+            minOf(5_000L * (1L shl exponent), 60_000L)
+        }
         nextTryMs = System.currentTimeMillis() + delay
     }
 
@@ -785,7 +868,7 @@ object IcomNet {
                 pttRequestedAtMs = 0L
                 pttAuthorizedUntilMs = 0L
             }
-            if (on && (!uk.hamdigital.core.TxControl.licensed ||
+            if (on && (uk.hamdigital.core.TxSafety.inCommunicationMode() || !uk.hamdigital.core.TxControl.licensed ||
                     !Ic705.model.value.canTransmit(Ic705.state.value.freqHz, Ic705.state.value.mode) ||
                     r == null || !loggedIn || closing || target == null)) {
                 pttRequested = false
@@ -804,6 +887,7 @@ object IcomNet {
             pttRequested = on
             pttRequestedAtMs = if (on) System.currentTimeMillis() else 0L
             pttAuthorizedUntilMs = if (on) pttRequestedAtMs + 30_000L else 0L
+            target?.let { saveSessionCheckpoint(it, r) }
             var sent = false
             repeat(if (on) 3 else 4) {
                 if (runCatching { r.setPttOn(on) }.isSuccess) sent = true
