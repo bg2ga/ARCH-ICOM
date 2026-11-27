@@ -1,4 +1,4 @@
-﻿# ARCH-ICOM 海能达版构建说明
+﻿# 构建说明
 
 ## 环境
 
@@ -13,4 +13,4 @@
 ./gradlew clean testDebugUnitTest lintDebug assembleRelease
 ```
 
-正式签名密钥不包含在仓库中。发布脚本 `build-advanced.sh` 从构建服务器的外部签名环境读取凭据。
+正式发布使用外部签名环境。仓库不包含 keystore、签名密码、`local.properties` 或 APK/AAB 文件。

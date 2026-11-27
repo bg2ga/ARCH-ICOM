@@ -2,6 +2,8 @@
 package uk.hamdigital
 
 import android.app.Application
+import android.media.AudioManager
+import java.util.ArrayDeque
 import uk.hamdigital.core.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,8 +42,9 @@ class HamDigitalApp : Application() {
             var lastHz = -1L
             var lastMode = ""
             var lastReceive = false
-            var lastSignalAt = 0L
+            var lastAudibleAt = 0L
             var lastReceiveLedAt = 0L
+            val recentLevels = ArrayDeque<Float>()
             uk.hamdigital.rig.Ic705.state.collect { s ->
                 if (s.link == uk.hamdigital.rig.RigState.Link.CONNECTED && s.freqHz > 0L &&
                     (s.freqHz != lastHz || s.modeText != lastMode)) {
@@ -51,13 +54,16 @@ class HamDigitalApp : Application() {
                 }
                 if (s.link == uk.hamdigital.rig.RigState.Link.CONNECTED && s.freqHz > 0L) {
                     val now = System.currentTimeMillis()
-                    // WiFi audio is the primary squelch-open indication.  A
-                    // clearly elevated S-meter is a fallback for weak/fading
-                    // signals whose audio level is below the fixed threshold.
-                    if (uk.hamdigital.audio.AudioIn.level > 0.010f || s.sMeter >= 12) lastSignalAt = now
-                    val hfAlwaysReceiving = s.freqHz < 30_000_000L
-                    val receiving = !(s.tx || s.txRequested) && (hfAlwaysReceiving || now - lastSignalAt < 650L)
-                    if (receiving != lastReceive || (receiving && now - lastReceiveLedAt > 800L)) {
+                    val level = uk.hamdigital.audio.AudioIn.level.coerceIn(0f, 1f)
+                    recentLevels.addLast(level)
+                    while (recentLevels.size > 50) recentLevels.removeFirst()
+                    val noiseFloor = recentLevels.toList().sorted().getOrElse((recentLevels.size / 5).coerceAtLeast(0)) { 0f }
+                    val threshold = maxOf(0.018f, noiseFloor * 2.2f).coerceAtMost(0.12f)
+                    if (uk.hamdigital.audio.AudioIn.running && level >= threshold) lastAudibleAt = now
+                    val volumeAudible = getSystemService(AudioManager::class.java)
+                        ?.getStreamVolume(AudioManager.STREAM_MUSIC)?.let { it > 0 } ?: true
+                    val receiving = !(s.tx || s.txRequested) && volumeAudible && now - lastAudibleAt < 650L
+                    if (receiving != lastReceive || (receiving && now - lastReceiveLedAt > 1000L)) {
                         lastReceive = receiving
                         lastReceiveLedAt = now
                         uk.hamdigital.hytera.HyteraPdc760Integration.noteNetworkReceive(
@@ -66,6 +72,8 @@ class HamDigitalApp : Application() {
                     }
                 } else if (lastReceive) {
                     lastReceive = false
+                    lastAudibleAt = 0L
+                    recentLevels.clear()
                     uk.hamdigital.hytera.HyteraPdc760Integration.noteNetworkReceive(this@HamDigitalApp, false, "")
                 }
             }

@@ -3,7 +3,7 @@ package uk.hamdigital.core
 /** One transmit-power limit for a receive band (for example IC-9700 23 cm). */
 data class PowerLimit(val minHz: Long, val maxHz: Long, val maxW: Float)
 
-/** Direct-network models covered by ARCH-ICOM海能达版. */
+/** Direct-network models covered by ARCH-ICOM海能达. */
 data class RigModel(
     val id: String,
     val displayName: String,

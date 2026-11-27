@@ -2,11 +2,15 @@ package uk.hamdigital.hytera
 
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
 import android.util.Log
 import uk.hamdigital.ExternalPtt
 import java.util.Locale
 
 object HyteraPdc760Integration {
+    private lateinit var context: Context
     private val listener = object : HyteraPdc760Bridge.Listener {
         override fun onHyteraStatus(message: String) {
             Log.i("ARCH-HYTERA", message)
@@ -18,8 +22,14 @@ object HyteraPdc760Integration {
             return accepted
         }
 
-        override fun onChannelKnob(next: Boolean) {
-            Log.i("ARCH-HYTERA", if (next) "PDC 信道旋钮：下一项" else "PDC 信道旋钮：上一项")
+        override fun onChannelButton(down: Boolean) {
+            if (!down) return
+            HyteraKnobController.onButton(true)
+            val enabled = HyteraKnobController.channelMode.value
+            Handler(Looper.getMainLooper()).post {
+                Toast.makeText(context, if (enabled) "频道步进模式：开" else "频道步进模式：关", Toast.LENGTH_SHORT).show()
+            }
+            Log.i("ARCH-HYTERA", "PDC 旋钮按下，频道步进模式=" + enabled)
         }
     }
 
@@ -30,6 +40,7 @@ object HyteraPdc760Integration {
 
     fun install(context: Context) {
         if (!supported()) return
+        this.context = context.applicationContext
         runCatching {
             HyteraPdc760Bridge.setListener(listener)
             HyteraPdc760Bridge.install(context.applicationContext)

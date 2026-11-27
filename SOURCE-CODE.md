@@ -1,15 +1,13 @@
 ﻿# Corresponding source
 
-Branch: `hytera`
-
-- Application: ARCH-ICOM Hytera PDC760 edition
-- Version: 1.0.1-HYTERA
-- versionCode: 2
+- Branch: `hytera`
+- Application: ARCH-ICOM海能达版
+- Version: 1.0.3-HYTERA
+- versionCode: 4
 - Package: `cn.arch.icom.hytera`
-- Official release source tree SHA-256: `50f5a18aa70c428d302fa1c99d07f2ba338a3eec9d45f8d42d2cc36f6946aca6`
-- Published APK SHA-256: `3cd05423eeecc1b16153a11d4bd64548460700cbb7a4935247df4ab5b422e98e`
+- Official source tar SHA-256: `a3110be258141511a1176b26d23318e4900f468b0c9f1eecde2af17dc79c1935`
+- Official source tree SHA-256: `675dc896182a6ad4ee027aeccd456b77022cc1222bcc683076aa3bae1cd43cf0`
+- Published APK SHA-256: `12f5826221f013dd845e776b6479f595d1bf481c34cf88816a7cfc5802a8bbee`
 - License: GNU GPL v3.0
 
-The application source matches the official 1.0.1-HYTERA release. This public branch adds corrected repository documentation and excludes signing infrastructure and generated artifacts.
-
-Third-party components remain subject to the notices in `THIRD_PARTY_NOTICES.md` and source subdirectories.
+This branch is based on the official release source archive. Repository-only documentation was updated for clarity; signing infrastructure and generated APK/AAB files are excluded.

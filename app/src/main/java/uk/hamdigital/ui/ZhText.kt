@@ -16,7 +16,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 
 /**
- * ARCH-ICOM海能达版 Chinese layer. The upstream application keeps its technical labels in
+ * ARCH-ICOM海能达 Chinese layer. The upstream application keeps its technical labels in
  * English; this wrapper translates visible text without changing decoder code.
  */
 private val exactZh = mapOf(
@@ -172,7 +172,7 @@ private val exactZh = mapOf(
     "Your callsign and locator go into the messages you send (FT8, FT4, WSPR, JS8Call) and are shown on the startup screen." to "呼号和网格会写入 FT8、FT4、WSPR、JS8 消息，并显示在应用界面。",
     "Clear" to "清除",
     "Open" to "打开",
-    "HF Digital Modes" to "ARCH-ICOM海能达版",
+    "HF Digital Modes" to "ARCH-ICOM海能达",
     "IC-705 connected" to "IC-705 已连接",
     "Radio not connected - plug the IC-705 in with a USB lead" to "电台未连接，请登录或插入 IC-705 USB 线",
     "No USB audio found now. Connect the IC-705's USB-C socket to this phone or tablet (a USB-C to USB-C lead, or an OTG adapter). The IC-705 needs no settings for receive audio; its USB audio level is MENU > SET > Connectors > USB AF/SQL > AF Output Level." to "当前没有发现 USB 音频。请连接 IC-705 的 USB-C 口；接收电平在 MENU > SET > Connectors > USB AF/SQL 中调整。",

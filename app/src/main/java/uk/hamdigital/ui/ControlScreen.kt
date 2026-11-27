@@ -414,7 +414,7 @@ fun ControlScreen(vm: MainViewModel) {
 
     if (exitAsk) AlertDialog(
         onDismissRequest = { exitAsk = false },
-        title = { uk.hamdigital.ui.Text("退出 ARCH-ICOM海能达版") },
+        title = { uk.hamdigital.ui.Text("退出 ARCH-ICOM海能达") },
         text = { uk.hamdigital.ui.Text(if (gatewayConnection) "退出后会停止后台助手并释放网关远程会话，但不会向 IC-7300 发送软关机或电台退出指令，也不会清除已保存的地址和密码。确定退出吗？" else "退出后会停止后台助手并通知当前电台结束远程会话，但不会清除已保存的地址和密码。确定退出吗？") },
         confirmButton = { TextButton({ exitAsk = false; finishRemoteApp() }) { uk.hamdigital.ui.Text("退出", color = Pal.Red) } },
         dismissButton = { TextButton({ exitAsk = false }) { uk.hamdigital.ui.Text("取消") } },
@@ -453,7 +453,7 @@ fun ControlScreen(vm: MainViewModel) {
         )
     }
 
-    ModeFrame("ARCH-ICOM", { vm.back() }, showBack = false, titleBadge = "海能达版", actions = {
+    ModeFrame("ARCH-ICOM", { vm.back() }, showBack = false, titleBadge = "海能达", actions = {
         if (!gatewayConnection) {
             val powerColor = if (connected) Pal.Green else Pal.Red
             ArchPressable(onClick = { if (connected) powerOffAsk = true else vm.show(Screen.Connect) }, modifier = Modifier.size(28.dp), contentAlignment = Alignment.Center) {
@@ -931,36 +931,42 @@ private fun VfoFrequencyCell(
     onFrequency: () -> Unit,
     onMode: () -> Unit,
 ) {
-    Column(
-        modifier.height(50.dp).clip(RoundedCornerShape(8.dp))
+    Row(
+        modifier.height(34.dp).clip(RoundedCornerShape(8.dp))
             .background(if (selected) Pal.Surface2 else Pal.Surface1)
             .border(1.dp, if (selected) Color.White.copy(alpha = 0.82f) else Pal.Separator, RoundedCornerShape(8.dp))
             .clickable(enabled = frequencyEntryEnabled) { if (selected) onFrequency() else onSelect() }
             .padding(horizontal = 4.dp, vertical = 3.dp),
-        verticalArrangement = Arrangement.spacedBy(1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            uk.hamdigital.ui.Text(label, color = Pal.Muted, fontSize = 7.sp, fontFamily = FontFamily.Monospace, maxLines = 1, modifier = Modifier.weight(1f))
-            ArchPressable(onClick = onMode, enabled = enabled, modifier = Modifier.width(32.dp).height(17.dp), contentAlignment = Alignment.Center) {
-                Box(
-                    Modifier.fillMaxSize().clip(RoundedCornerShape(3.dp))
-                        .background(Pal.IcomBlue)
-                        .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(3.dp)),
-                    contentAlignment = Alignment.Center,
-                ) { uk.hamdigital.ui.Text(mode.ifBlank { "—" }, color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
-            }
-        }
+        uk.hamdigital.ui.Text(
+            label,
+            color = if (selected) Pal.Text2 else Pal.Muted,
+            fontSize = 6.sp,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            softWrap = false,
+        )
         uk.hamdigital.ui.Text(
             if (hz > 0) formatHz(hz) else "--.---.---",
             color = if (selected) Color.White else Pal.Muted,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
-            fontSize = 13.sp,
+            fontSize = 12.sp,
             letterSpacing = (-0.8).sp,
             maxLines = 1,
             softWrap = false,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.weight(1f),
         )
+        ArchPressable(onClick = onMode, enabled = enabled, modifier = Modifier.width(30.dp).height(22.dp), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.fillMaxSize().clip(RoundedCornerShape(4.dp))
+                    .background(Pal.IcomBlue)
+                    .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(4.dp)),
+                contentAlignment = Alignment.Center,
+            ) { uk.hamdigital.ui.Text(mode.ifBlank { "—" }, color = Color.White, fontSize = 6.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+        }
     }
 }
 

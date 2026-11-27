@@ -125,7 +125,7 @@ fun rememberRx(rate: Int, block: Int, monitorWifi: Boolean = true, keepInBackgro
         st.running = st.error == null
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) go(actualChoice) else st.error = "未允许音频权限，请到 Android 设置 > 应用 > ARCH-ICOM海能达版 > 权限中开启"
+        if (ok) go(actualChoice) else st.error = "未允许音频权限，请到 Android 设置 > 应用 > ARCH-ICOM海能达 > 权限中开启"
     }
     DisposableEffect(actualChoice) {
         if (monitorRx) AudioOut.open(audioOwner)

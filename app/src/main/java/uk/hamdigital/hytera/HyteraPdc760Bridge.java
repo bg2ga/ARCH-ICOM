@@ -348,7 +348,7 @@ public final class HyteraPdc760Bridge {
     public interface Listener {
         void onHyteraStatus(String message);
         boolean onPtt(boolean down);
-        void onChannelKnob(boolean next);
+        void onChannelButton(boolean down);
     }
 
     public void ensureBound() {
@@ -456,10 +456,10 @@ public final class HyteraPdc760Bridge {
         status("海能达系统来电事件");
     }
 
-    private void handleChannelKnob(boolean next) {
+    private void handleChannelButton(boolean down) {
         Listener l = listenerRef.get();
         if (l != null) {
-            try { l.onChannelKnob(next); } catch (Throwable ignored) {}
+            try { l.onChannelButton(down); } catch (Throwable ignored) {}
         }
     }
 
@@ -1019,11 +1019,11 @@ public final class HyteraPdc760Bridge {
                     data.readInt();
                     reply.writeNoException();
                     return true;
-                case 6: // channel knob: true=next, false=previous
+                case 6: // channel button: true=pressed, false=released
                     data.enforceInterface(DESC_CALLBACK);
-                    boolean next = data.readInt() != 0;
+                    boolean down = data.readInt() != 0;
                     reply.writeNoException();
-                    handleChannelKnob(next);
+                    handleChannelButton(down);
                     return true;
                 case 7: // extra top button
                     data.enforceInterface(DESC_CALLBACK);

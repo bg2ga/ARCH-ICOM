@@ -40,6 +40,7 @@ object BuildConfigInfo { const val VERSION = BuildConfig.VERSION_NAME } // from 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
     private var externalPttBroadcastReceiver: BroadcastReceiver? = null
+    private var lastKnobStepAt = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)            // Android's part
@@ -119,6 +120,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()                              // Android's part
+        uk.hamdigital.hytera.HyteraKnobController.setForeground(true)
         ExternalPtt.setForeground(true)
         if (vm.settingsReady.value) syncExternalPttBroadcastReceiver(vm.settings.value)
         AudioOut.resume()
@@ -190,6 +192,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        uk.hamdigital.hytera.HyteraKnobController.setForeground(false)
         ExternalPtt.setForeground(false)
         unregisterExternalPttReceiver()
         uk.hamdigital.rig.IcomNet.enterBackground()
@@ -209,7 +212,7 @@ class MainActivity : ComponentActivity() {
 
     private fun showExitConfirmation() {
         AlertDialog.Builder(this)
-            .setTitle("退出 ARCH-ICOM海能达版")
+            .setTitle("退出 ARCH-ICOM海能达")
             .setMessage("退出后会停止后台助手并通知当前电台结束远程会话，但不会清除已保存的地址和密码。确定退出吗？")
             .setPositiveButton("退出") { _, _ -> finishRemoteApplication() }
             .setNegativeButton("取消", null)
@@ -233,6 +236,29 @@ class MainActivity : ComponentActivity() {
 
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (ExternalPttBroadcasts.isHyteraPlatform() && uk.hamdigital.hytera.HyteraKnobController.channelMode.value) {
+            val direction = when (event.keyCode) {
+                KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_CHANNEL_UP,
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MEDIA_NEXT -> 1
+                KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN,
+                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> -1
+                else -> 0
+            }
+            if (direction != 0) {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (now - lastKnobStepAt >= 30L) {
+                        lastKnobStepAt = now
+                        val rig = uk.hamdigital.rig.Ic705.state.value
+                        val step = vm.settings.value.frequencyStepHz.toLong()
+                        if (rig.freqHz > 0L && rig.link == uk.hamdigital.rig.RigState.Link.CONNECTED && !rig.tx && !rig.txRequested) {
+                            uk.hamdigital.rig.Ic705.setFrequency((rig.freqHz + direction * step).coerceIn(30_000L, 1_300_000_000L))
+                        }
+                    }
+                }
+                return true
+            }
+        }
         if (ExternalPtt.handleKeyEvent(event, "activity")) return true
         return super.dispatchKeyEvent(event)
     }
