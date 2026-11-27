@@ -1,4 +1,4 @@
-// ARCH-ICOM — Icom direct-control application for IC-705, IC-7300MK2 and IC-9700.
+// ARCH ICOM高级版 — Icom direct-control application for IC-705, IC-7300MK2 and IC-9700.
 pluginManagement {
     repositories {
         google()                                     // Android Gradle plugin, AndroidX
@@ -14,5 +14,5 @@ dependencyResolutionManagement {
         maven("https://jitpack.io")                  // usb-serial-for-android (IC-705 CI-V)
     }
 }
-rootProject.name = "ARCHICOM"                      // project name
+rootProject.name = "ARCHICOMADVANCED"                      // project name
 include(":app")                                      // the app module

@@ -2,10 +2,16 @@
 package uk.hamdigital
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -13,6 +19,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -30,24 +38,31 @@ import uk.hamdigital.ui.HamDigitalTheme
 object BuildConfigInfo { const val VERSION = BuildConfig.VERSION_NAME } // from versionName in app/build.gradle.kts (one place to change)
 
 class MainActivity : ComponentActivity() {
-    private val vm: MainViewModel by viewModels()     // state (survives rotation)
+    private val vm: MainViewModel by viewModels()
+    private var externalPttBroadcastReceiver: BroadcastReceiver? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)            // Android's part
         uk.hamdigital.rig.IcomNet.allowAutoLogin()
         enableEdgeToEdge()                            // draw under the system bars (the screens pad)
+        window.statusBarColor = Color.BLACK
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
         setContent { HamDigitalTheme {
             val screen by vm.screen.collectAsState()
             val settings by vm.settings.collectAsStateWithLifecycle()
             val settingsReady by vm.settingsReady.collectAsStateWithLifecycle()
             var notificationAsked by rememberSaveable { mutableStateOf(false) }
             val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-            LaunchedEffect(settingsReady, settings.backgroundKeepAlive, settings.floatingPtt) {
-                if (settingsReady) syncBackgroundServices(settings)
+            LaunchedEffect(settingsReady, settings.backgroundKeepAlive, settings.floatingPtt, settings.externalPttBackground,
+                settings.externalPttEnabled, settings.externalPttBroadcastEnabled, settings.externalPttBroadcastPackage) {
+                if (settingsReady) {
+                    syncBackgroundServices(settings)
+                    syncExternalPttBroadcastReceiver(settings)
+                }
             }
             LaunchedEffect(settingsReady, settings.backgroundKeepAlive, settings.floatingPtt) {
                 if (settingsReady && Build.VERSION.SDK_INT >= 33 && !notificationAsked &&
-                    (settings.backgroundKeepAlive || settings.floatingPtt) &&
+                    (settings.backgroundKeepAlive || settings.floatingPtt || settings.externalPttBackground) &&
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                     notificationAsked = true
                     notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -88,6 +103,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         if (isFinishing) {
+            ExternalPtt.stop("应用退出")
+            AudioIn.shutdown()
+            AudioOut.close()
+            unregisterExternalPttReceiver()
             val app = applicationContext
             ArchFloatingPttService.disableFromExit(this)
             uk.hamdigital.core.PttLock.lock()
@@ -100,6 +119,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()                              // Android's part
+        ExternalPtt.setForeground(true)
+        if (vm.settingsReady.value) syncExternalPttBroadcastReceiver(vm.settings.value)
         AudioOut.resume()
         AudioIn.resumeAfterBackground()
         ArchFloatingPttService.resumeFromForeground(this)
@@ -111,8 +132,29 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun syncBackgroundServices(settings: uk.hamdigital.core.Settings) {
-        if (settings.backgroundKeepAlive) RadioService.start(this) else RadioService.stop(this)
+        val platformPtt = ExternalPttBroadcasts.isHyteraPlatform() && settings.externalPttEnabled
+        if (settings.backgroundKeepAlive || settings.backgroundAudio || settings.externalPttBackground || platformPtt) RadioService.start(this) else RadioService.stop(this)
         syncFloatingPtt(settings.floatingPtt)
+    }
+
+    private fun syncExternalPttBroadcastReceiver(settings: uk.hamdigital.core.Settings) {
+        val platformBroadcast = Build.VERSION.SDK_INT >= 37 && settings.externalPttBroadcastPackage.isNotBlank()
+        val enabled = settings.externalPttEnabled && settings.externalPttBroadcastEnabled &&
+            (platformBroadcast || ExternalPttBroadcasts.isHyteraPlatform())
+        if (!enabled) {
+            unregisterExternalPttReceiver()
+            return
+        }
+        if (externalPttBroadcastReceiver != null) return
+        val receiver = ExternalPttBroadcastReceiver()
+        val filter = IntentFilter().apply { ExternalPttBroadcasts.allActions().forEach(::addAction) }
+        ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        externalPttBroadcastReceiver = receiver
+    }
+
+    private fun unregisterExternalPttReceiver() {
+        externalPttBroadcastReceiver?.let { runCatching { unregisterReceiver(it) } }
+        externalPttBroadcastReceiver = null
     }
 
     private fun syncFloatingPtt(enabled: Boolean) {
@@ -126,11 +168,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun stopTransmitForBackground() {
-        uk.hamdigital.audio.VoiceTx.stop()
-        TxControl.stopAll()
-        uk.hamdigital.rig.IcomNet.forceUnkey()
-        uk.hamdigital.rig.Ic705.ptt(false)
-        if (vm.settings.value.backgroundKeepAlive && vm.settings.value.backgroundAudio) {
+        val settings = vm.settings.value
+        val audioMode = getSystemService(android.media.AudioManager::class.java)?.mode ?: android.media.AudioManager.MODE_NORMAL
+        val inCommunication = audioMode != android.media.AudioManager.MODE_NORMAL
+        if (inCommunication) ExternalPtt.stop("通话或通信音频模式，已停止外部 PTT")
+        val keepPhysicalTx = !inCommunication && ExternalPtt.canContinueInBackground()
+        if (!keepPhysicalTx) {
+            if (ExternalPtt.isActive()) ExternalPtt.stop("APP 进入后台，当前外部 PTT 已停止")
+            uk.hamdigital.audio.VoiceTx.stop()
+            TxControl.stopAll()
+            uk.hamdigital.rig.IcomNet.forceUnkey()
+            uk.hamdigital.rig.Ic705.ptt(false)
+        }
+        if (settings.backgroundAudio) {
             AudioIn.resumeAfterBackground()
             AudioOut.resume()
         } else {
@@ -140,6 +190,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        ExternalPtt.setForeground(false)
+        unregisterExternalPttReceiver()
         uk.hamdigital.rig.IcomNet.enterBackground()
         stopTransmitForBackground()
         super.onPause()
@@ -157,7 +209,7 @@ class MainActivity : ComponentActivity() {
 
     private fun showExitConfirmation() {
         AlertDialog.Builder(this)
-            .setTitle("退出 ARCH-ICOM")
+            .setTitle("退出 ARCH-ICOM海能达版")
             .setMessage("退出后会停止后台助手并通知当前电台结束远程会话，但不会清除已保存的地址和密码。确定退出吗？")
             .setPositiveButton("退出") { _, _ -> finishRemoteApplication() }
             .setNegativeButton("取消", null)
@@ -165,6 +217,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun finishRemoteApplication() {
+        ExternalPtt.stop("退出远程控制")
         uk.hamdigital.rig.IcomNet.suppressAutoLogin()
         ArchFloatingPttService.disableFromExit(this)
         uk.hamdigital.core.PttLock.lock()
@@ -176,6 +229,12 @@ class MainActivity : ComponentActivity() {
             RadioService.stop(app)
             runOnUiThread { finishAffinity() }
         }
+    }
+
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (ExternalPtt.handleKeyEvent(event, "activity")) return true
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onNewIntent(intent: android.content.Intent) {

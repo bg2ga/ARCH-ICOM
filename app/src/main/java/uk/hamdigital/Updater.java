@@ -29,13 +29,13 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Secure OTA updater for ARCH-ICOM. */
+/** Secure OTA updater for ARCH-ICOM海能达版. */
 public final class Updater {
     public interface StatusListener { void onStatus(String status); }
 
-    private static final String MANIFEST_URL = "https://hljrsa.cn:50113/releases/ota/arch705-basic-version.json";
-    private static final String ALLOWED_APK_PREFIX = "https://hljrsa.cn:50113/releases/apps/arch705-basic/";
-    private static final String PREFS = "arch705_basic_updater";
+    private static final String MANIFEST_URL = "https://hljrsa.cn:50113/releases/ota/arch-icom-hytera-version.json";
+    private static final String ALLOWED_APK_PREFIX = "https://hljrsa.cn:50113/releases/apps/arch-icom-hytera/";
+    private static final String PREFS = "arch_icom_hytera_updater";
     private static final String KEY_PENDING_APK = "pending_apk";
     private static final String KEY_PENDING_SHA = "pending_sha256";
     private static final String KEY_PENDING_SIZE = "pending_size";
@@ -279,7 +279,7 @@ public final class Updater {
 
     private byte[] sha256(File file) throws Exception {
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        try (InputStream input = java.nio.file.Files.newInputStream(file.toPath())) {
+        try (InputStream input = new java.io.FileInputStream(file)) {
             byte[] buffer = new byte[64 * 1024];
             int count;
             while ((count = input.read(buffer)) > 0) digest.update(buffer, 0, count);
@@ -291,7 +291,7 @@ public final class Updater {
         if (activity.isFinishing() || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) return;
         if (Build.VERSION.SDK_INT >= 26 && !activity.getPackageManager().canRequestPackageInstalls()) {
             activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE).edit().putString(KEY_PENDING_APK, apk.getAbsolutePath()).apply();
-            showInfo("需要安装权限", "请允许“ARCH-ICOM”安装未知应用，返回后会继续安装。", "打开设置", () -> {
+            showInfo("需要安装权限", "请允许“ARCH-ICOM海能达版”安装未知应用，返回后会继续安装。", "打开设置", () -> {
                 activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         Uri.parse("package:" + activity.getPackageName())));
             });
@@ -315,7 +315,7 @@ public final class Updater {
                     && "hljrsa.cn".equalsIgnoreCase(candidate.getHost())
                     && candidate.getPort() == 50113
                     && path != null
-                    && path.startsWith("/releases/apps/arch705-basic/")
+                    && path.startsWith("/releases/apps/arch-icom-hytera/")
                     && path.endsWith(".apk")
                     && !path.contains("..")
                     && candidate.getQuery() == null
@@ -349,5 +349,6 @@ public final class Updater {
         return result.toString();
     }
 }
+
 
 

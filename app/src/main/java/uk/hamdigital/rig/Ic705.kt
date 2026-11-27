@@ -373,12 +373,12 @@ object Ic705 {
                 }
                 0x05 -> if (d.size >= 4 && d[1] == 0x01 && d[2] == 0x15) set { it.copy(wlanAfSql = d[3]) }
             }
-            0x26 -> if (d.size >= 2) {
+            0x26 -> if (d.size >= 4) {
                 val target = vfoQueries.consumeTarget(0x26, d[0], System.currentTimeMillis(), vfoEpoch.get())
-                if (target != null) {
-                    val label = MODES[d[1]] ?: "?"
-                    val filterIndex = if (d.size >= 3) d[2] else state.value.filter
-                    set { Ic705Codec.withDualMode(it, target, label, filterIndex) }
+                val reply = Ic705Codec.vfoModeReply(d)
+                if (target != null && reply != null) {
+                    val label = MODES[reply.modeByte] ?: "?"
+                    set { Ic705Codec.withDualMode(it, target, label, reply.dataOn, reply.filter) }
                 }
             }
             0x25 -> if (d.size >= 6) {
@@ -925,7 +925,7 @@ object Ic705 {
 
     /** Key / unkey the transmitter; false means the command was not sent. */
     fun ptt(on: Boolean): Boolean {
-        if (on && (PttLock.locked.value || !TxControl.licensed ||
+        if (on && (uk.hamdigital.core.TxSafety.inCommunicationMode() || PttLock.locked.value || !TxControl.licensed ||
                 !model.value.canTransmit(state.value.freqHz, state.value.mode) || state.value.link != RigState.Link.CONNECTED)) return false
         if (on) {
             pttReleaseAtMs = 0L
@@ -953,16 +953,16 @@ object Ic705 {
     /** Send Morse with the radio's own keyer (CI-V 17): up to 30 characters a command, so longer text goes in pieces
      *  (the radio queues them). Needs the radio in CW with break-in on. Only characters the keyer knows are sent. */
     fun sendCw(text: String) {
-        if (!TxControl.licensed || PttLock.locked.value || state.value.link != RigState.Link.CONNECTED ||
-            !model.value.canTransmit(state.value.freqHz, state.value.mode)) return
+        if (uk.hamdigital.core.TxSafety.inCommunicationMode() || !TxControl.licensed || PttLock.locked.value ||
+            state.value.link != RigState.Link.CONNECTED || !model.value.canTransmit(state.value.freqHz, state.value.mode)) return
         val ok = text.uppercase().filter { it in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/?.,-=+@: " } // the IC-705 keyer's characters
         ok.chunked(30).forEach { part -> send(0x17, *part.map { it.code }.toIntArray()) }
     }
 
     /** Put the radio in CW, enable semi break-in, set the keyer speed and send the text. */
     fun sendCwMessage(text: String, wpm: Int): Boolean {
-        if (PttLock.locked.value || !TxControl.licensed || state.value.link != RigState.Link.CONNECTED ||
-            !model.value.canTransmit(state.value.freqHz, state.value.mode)) return false
+        if (uk.hamdigital.core.TxSafety.inCommunicationMode() || PttLock.locked.value || !TxControl.licensed ||
+            state.value.link != RigState.Link.CONNECTED || !model.value.canTransmit(state.value.freqHz, state.value.mode)) return false
         val clean = text.uppercase().filter { it in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/?.,-=+@: " }
         if (clean.isBlank()) return false
         val token = TxControl.beginTx()
@@ -1031,7 +1031,7 @@ object Ic705 {
      * The radio remains the final safety net; this watchdog only sends an additional stop.
      */
     fun tuneAtu(): Boolean {
-        if (!TxControl.licensed || PttLock.locked.value || state.value.tx || state.value.txRequested) return false
+        if (uk.hamdigital.core.TxSafety.inCommunicationMode() || !TxControl.licensed || PttLock.locked.value || state.value.tx || state.value.txRequested) return false
         if (atuToken >= 0L || state.value.atu == 2 || System.currentTimeMillis() < atuQuietUntil) return false
         if (!model.value.atuAvailable(state.value.freqHz, state.value.mode) || state.value.link != RigState.Link.CONNECTED) return false
         if (net && !IcomNet.atuReady()) return false
@@ -1067,6 +1067,10 @@ object Ic705 {
             }
             if (atuToken != token || !TxControl.isCurrent(token)) return
             if (atuPowerBefore > lowPower && state.value.power > lowPower) {
+                stopAtuForSafety()
+                return
+            }
+            if (uk.hamdigital.core.TxSafety.inCommunicationMode()) {
                 stopAtuForSafety()
                 return
             }

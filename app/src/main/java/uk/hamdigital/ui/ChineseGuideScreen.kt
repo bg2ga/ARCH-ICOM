@@ -9,14 +9,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Chinese operating guide and legal notice for ARCH-ICOM. */
+/** Chinese operating guide and legal notice for ARCH-ICOM海能达版. */
 @Composable
 fun ChineseGuideScreen(onBack: () -> Unit) {
     ModeFrame("使用说明", onBack) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Section("连接")
-            Body("ARCH-ICOM 由手机直接连接 ICOM 电台，不使用 wfweb、wfview 或任何中转服务器。\n\n" +
+            Body("ARCH-ICOM海能达版 由手机直接连接 ICOM 电台，不使用 wfweb、wfview 或任何中转服务器。\n\n" +
                 "1. 电台接入网络；IC-705 可开启 WLAN，IC-7300MK2 / IC-9700 使用内置 Ethernet。\n" +
                 "2. 确认控制、串口、音频三个 UDP 端口。默认是 50001 / 50002 / 50003。\n" +
                 "3. 在登录页填写电台地址、用户名和密码。地址可以是 IP 或域名。\n" +

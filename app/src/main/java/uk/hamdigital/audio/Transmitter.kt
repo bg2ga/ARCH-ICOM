@@ -14,6 +14,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.os.Build
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import uk.hamdigital.core.PttLock
@@ -38,6 +39,7 @@ object Transmitter {
 
     /** Why sending is not possible now, or null if it is. */
     fun blocked(ctx: Context, callsign: String): String? = when {
+        uk.hamdigital.core.TxSafety.inCommunicationMode() -> "通话或通信音频模式中禁止发射"
         uk.hamdigital.core.PttLock.locked.value -> "PTT 已锁定，请先解锁"
         callsign.isBlank() -> "请先在设置中填写呼号"
         !uk.hamdigital.core.TxControl.licensed -> "请先在设置中确认发射许可提示"
@@ -192,9 +194,11 @@ object Transmitter {
     private var rsT = 0.0; private var rsPrev: Short = 0 // WiFi: resampling to 12 kHz (position, last sample)
     private var streamWatch: java.util.Timer? = null  // the time-out and the link check
     private var streamFocusManager: AudioManager? = null
-    private var streamFocusRequest: AudioFocusRequest? = null
+    private var streamFocusRequest: Any? = null
+    private var streamLegacyFocusListener: AudioManager.OnAudioFocusChangeListener? = null
     private var oneShotFocusManager: AudioManager? = null
-    private var oneShotFocusRequest: AudioFocusRequest? = null
+    private var oneShotFocusRequest: Any? = null
+    private var oneShotLegacyFocusListener: AudioManager.OnAudioFocusChangeListener? = null
     private var oneShotWatch: java.util.Timer? = null
     private const val STREAM_MAX_MS = 120_000L        // longest voice stream (2 minutes): a stuck PTT releases here
     private val streamLock = Any()
@@ -335,6 +339,19 @@ object Transmitter {
 
     private fun acquireStreamFocus(ctx: Context, sourceToken: Long): Boolean {
         val manager = ctx.getSystemService(AudioManager::class.java) ?: return false
+        if (Build.VERSION.SDK_INT < 26) {
+            val listener = AudioManager.OnAudioFocusChangeListener { change ->
+                if (change == AudioManager.AUDIOFOCUS_LOSS ||
+                    change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
+                    change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+                    stopStream(expectedSourceToken = sourceToken)
+                }
+            }
+            if (manager.requestAudioFocus(listener, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
+            streamFocusManager = manager
+            streamLegacyFocusListener = listener
+            return true
+        }
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -359,14 +376,41 @@ object Transmitter {
 
     private fun releaseStreamFocus() {
         val request = streamFocusRequest
+        val legacy = streamLegacyFocusListener
         val manager = streamFocusManager
         streamFocusRequest = null
+        streamLegacyFocusListener = null
         streamFocusManager = null
-        if (request != null) runCatching { manager?.abandonAudioFocusRequest(request) }
+        if (request != null && Build.VERSION.SDK_INT >= 26) runCatching {
+            val requestClass = Class.forName("android.media.AudioFocusRequest")
+            if (requestClass.isInstance(request)) {
+                AudioManager::class.java.getMethod("abandonAudioFocusRequest", requestClass).invoke(manager, request)
+            }
+        }
+        else if (legacy != null) runCatching { manager?.abandonAudioFocus(legacy) }
     }
 
     private fun acquireOneShotFocus(ctx: Context, txToken: Long): Boolean {
         val manager = ctx.getSystemService(AudioManager::class.java) ?: return false
+        if (Build.VERSION.SDK_INT < 26) {
+            val listener = AudioManager.OnAudioFocusChangeListener { change ->
+                if (change == AudioManager.AUDIOFOCUS_LOSS ||
+                    change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
+                    change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+                    synchronized(streamLock) {
+                        if (TxControl.isCurrent(txToken)) {
+                            TxControl.cancelTx()
+                            stop = true
+                            forcePttOff()
+                        }
+                    }
+                }
+            }
+            if (manager.requestAudioFocus(listener, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
+            oneShotFocusManager = manager
+            oneShotLegacyFocusListener = listener
+            return true
+        }
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -397,10 +441,18 @@ object Transmitter {
 
     private fun releaseOneShotFocus() {
         val request = oneShotFocusRequest
+        val legacy = oneShotLegacyFocusListener
         val manager = oneShotFocusManager
         oneShotFocusRequest = null
+        oneShotLegacyFocusListener = null
         oneShotFocusManager = null
-        if (request != null) runCatching { manager?.abandonAudioFocusRequest(request) }
+        if (request != null && Build.VERSION.SDK_INT >= 26) runCatching {
+            val requestClass = Class.forName("android.media.AudioFocusRequest")
+            if (requestClass.isInstance(request)) {
+                AudioManager::class.java.getMethod("abandonAudioFocusRequest", requestClass).invoke(manager, request)
+            }
+        }
+        else if (legacy != null) runCatching { manager?.abandonAudioFocus(legacy) }
     }
 
     private fun forcePttOff() {

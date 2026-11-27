@@ -53,6 +53,15 @@ private fun scopePixel(value: Int): Int {
 }
 
 @Composable
+private fun ScopeChip(label: String, onClick: (() -> Unit)?) {
+    Surface(
+        shape = ArchPillShape,
+        color = Color.White.copy(alpha = if (onClick != null) 0.07f else 0.035f),
+        modifier = if (onClick != null) Modifier.clickable { onClick() } else Modifier,
+    ) { uk.hamdigital.ui.Text(label, color = if (onClick != null) Pal.Text2 else Pal.Dim, fontSize = 8.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, maxLines = 1, modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) }
+}
+
+@Composable
 fun IcomScopePanel(
     modifier: Modifier = Modifier,
     showLabels: Boolean = true,
@@ -64,6 +73,14 @@ fun IcomScopePanel(
     tuneLocked: Boolean = false,
     lockText: String? = null,
     onLockClick: (() -> Unit)? = null,
+    rfGainText: String? = null,
+    powerText: String? = null,
+    squelchText: String? = null,
+    onRfGainClick: (() -> Unit)? = null,
+    onPowerClick: (() -> Unit)? = null,
+    onSquelchClick: (() -> Unit)? = null,
+    onChannelClick: (() -> Unit)? = null,
+    onBandClick: (() -> Unit)? = null,
     onSpanClick: (() -> Unit)? = null,
     onSpeedClick: (() -> Unit)? = null,
     onRefreshClick: (() -> Unit)? = null,
@@ -158,7 +175,7 @@ fun IcomScopePanel(
             .border(1.dp, Pal.Separator, RoundedCornerShape(20.dp)),
     ) {
         if (showHeader) Row(
-            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 3.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -166,24 +183,28 @@ fun IcomScopePanel(
                 shape = ArchPillShape,
                 color = Pal.Accent.copy(alpha = 0.16f),
                 modifier = if (onSpanClick != null) Modifier.clickable { onSpanClick() } else Modifier,
-            ) { uk.hamdigital.ui.Text(spanText, color = Pal.Cyan, fontSize = 9.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) }
+            ) { uk.hamdigital.ui.Text(spanText, color = Pal.Cyan, fontSize = 8.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)) }
             if (speedText.isNotBlank()) Surface(
                 shape = ArchPillShape,
                 color = Color.White.copy(alpha = 0.07f),
                 modifier = if (onSpeedClick != null) Modifier.clickable { onSpeedClick() } else Modifier,
-            ) { uk.hamdigital.ui.Text(speedText, color = Pal.Text2, fontSize = 9.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) }
+            ) { uk.hamdigital.ui.Text(speedText, color = Pal.Text2, fontSize = 8.sp, modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)) }
             if (lockText != null) Surface(
                 shape = ArchPillShape,
                 color = if (tuneLocked) Pal.Amber.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.07f),
                 modifier = if (onLockClick != null) Modifier.clickable { onLockClick() } else Modifier,
-            ) { uk.hamdigital.ui.Text(lockText, color = if (tuneLocked) Pal.Amber else Pal.Text2, fontSize = 9.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) }
+            ) { uk.hamdigital.ui.Text(lockText, color = if (tuneLocked) Pal.Amber else Pal.Text2, fontSize = 8.sp, modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)) }
+            if (rfGainText != null || onRfGainClick != null) ScopeChip("RF", onRfGainClick)
+            if (powerText != null || onPowerClick != null) ScopeChip("PWR", onPowerClick)
+            if (squelchText != null || onSquelchClick != null) ScopeChip("SQL", onSquelchClick)
+            if (onChannelClick != null) ScopeChip("CH", onChannelClick)
+            if (onBandClick != null) ScopeChip("BAND", onBandClick)
             Spacer(Modifier.weight(1f))
-            uk.hamdigital.ui.Text("${fps} FPS", color = Pal.Muted, fontSize = 9.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
             Surface(
                 shape = ArchPillShape,
                 color = Color.White.copy(alpha = 0.07f),
                 modifier = if (onRefreshClick != null) Modifier.clickable { onRefreshClick() } else Modifier,
-            ) { uk.hamdigital.ui.Text("刷新 ${refreshFps}", color = Pal.Text2, fontSize = 9.sp, modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)) }
+            ) { uk.hamdigital.ui.Text("${fps}FPS", color = Pal.Text2, fontSize = 8.sp, modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)) }
         }
         Box(
             Modifier.fillMaxWidth().weight(1f).then(

@@ -1,6 +1,6 @@
-# ARCH-ICOM 第三方声明
+# ARCH ICOM高级版 第三方声明
 
-ARCH-ICOM 使用并改编了以下开源项目。各项目原始许可证文件保留在对应源码目录；本文件随 APK、源码包和发布说明分发。
+ARCH ICOM高级版 使用并改编了以下开源项目。各项目原始许可证文件保留在对应源码目录；本文件随 APK、源码包和发布说明分发。
 
 | 组件 | 用途 | 许可证 | 来源 |
 |---|---|---|---|
@@ -13,5 +13,5 @@ ARCH-ICOM 使用并改编了以下开源项目。各项目原始许可证文件�
 - 本 App 整体按 GNU GPL v3.0 分发。
 - 不得移除本文件和原始许可证。
 - 修改后的源码与对应二进制应一起提供。
-- 本基础版不包含 DSD-neo、mbelib-neo、libsndfile、FT8、WSPR、JS8、fldigi、SSTV、FreeDV、Dire Wolf 等本地 SDR/DSP 解码器。
+- 本应用不包含 DSD-neo、mbelib-neo、libsndfile、FT8、WSPR、JS8、fldigi、SSTV、FreeDV、Dire Wolf 等本地 SDR/DSP 解码器。
 - 本项目与 Icom Inc. 或其他设备厂商无隶属、授权或认可关系。

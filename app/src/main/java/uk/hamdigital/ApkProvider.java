@@ -12,7 +12,7 @@ import java.io.FileNotFoundException;
 
 public final class ApkProvider extends ContentProvider {
     public static final String AUTHORITY_SUFFIX = ".files";
-    public static final String UPDATE_FILE = "arch705-basic-update.apk";
+    public static final String UPDATE_FILE = "arch705-advanced-update.apk";
 
     public static Uri uriFor(Context context) {
         return Uri.parse("content://" + context.getPackageName() + AUTHORITY_SUFFIX + "/" + UPDATE_FILE);

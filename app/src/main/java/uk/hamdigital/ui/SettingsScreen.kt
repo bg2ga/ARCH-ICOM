@@ -55,7 +55,6 @@ import uk.hamdigital.BuildConfigInfo
 import uk.hamdigital.MainViewModel
 import uk.hamdigital.Screen
 import uk.hamdigital.Updater
-import uk.hamdigital.audio.AudioIn
 import uk.hamdigital.RadioService
 import uk.hamdigital.core.AudioChoice
 import uk.hamdigital.core.Logbook
@@ -110,7 +109,6 @@ fun SettingsScreen(vm: MainViewModel) {
     var pendingGeneration by remember { mutableStateOf(0L) }
     val updater = remember { (ctx as? Activity)?.let { Updater(it) } }
     val logs by Logbook.qsos.collectAsStateWithLifecycle()
-    var usbAudio by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         updater?.resumePendingInstall()
         val (snapshot, activeId) = withContext(Dispatchers.IO) {
@@ -138,7 +136,6 @@ fun SettingsScreen(vm: MainViewModel) {
             profileError = "当前电台的保存密码无法从系统密钥库解密，请重新输入密码后保存。"
         }
     }
-    LaunchedEffect(Unit) { while (true) { usbAudio = AudioIn.usbInput(ctx)?.let { AudioIn.usbName(it) }; kotlinx.coroutines.delay(2000) } }
     BackHandler(enabled = section != null) { section = null }
     LaunchedEffect(authAcceptedGeneration, authenticatedGeneration, pendingProfile, pendingGeneration) {
         if (pendingProfile != null && pendingGeneration > 0L && (authAcceptedGeneration == pendingGeneration || authenticatedGeneration == pendingGeneration)) {
@@ -243,7 +240,7 @@ fun SettingsScreen(vm: MainViewModel) {
                             profileError = "无法安全清除保存的密码。为避免误以为已退出，已停止后台连接；请检查应用存储后重试。"
                             return@launch
                         }
-                        vm.updateSettings { it.copy(wifiUser = "", audio = AudioChoice.AUTO) }
+                        vm.updateSettings { it.copy(wifiUser = "", audio = AudioChoice.WIFI) }
                         vm.show(Screen.Connect)
                     }
                 }
@@ -274,7 +271,6 @@ fun SettingsScreen(vm: MainViewModel) {
                     callsign = s.callsign,
                     address = address,
                     modelName = RigModels.displayName(s.rigModel),
-                    audio = s.audio,
                     floatingPtt = s.floatingPtt,
                     refreshFps = s.scopeRefreshFps,
                     logCount = logs.size,
@@ -339,19 +335,20 @@ fun SettingsScreen(vm: MainViewModel) {
                             profileError = "已有电台连接任务正在进行，请等待完成或先断开。"
                             return@ConnectionSection
                         }
-                        val cp = if (defaults) 50001 else control.toIntOrNull() ?: 0
-                        val sp = if (defaults) 50002 else serial.toIntOrNull() ?: 0
-                        val ap = if (defaults) 50003 else audio.toIntOrNull() ?: 0
+                        val gatewayModel = s.rigModel == uk.hamdigital.core.RigModels.IC7300.id
+                        val cp = if (gatewayModel || defaults) 50001 else control.toIntOrNull() ?: 0
+                        val sp = if (gatewayModel || defaults) 50002 else serial.toIntOrNull() ?: 0
+                        val ap = if (gatewayModel || defaults) 50003 else audio.toIntOrNull() ?: 0
                         val gatewayComValue = gatewayCom.toIntOrNull() ?: 0
-                        val gatewayValid = s.rigModel != uk.hamdigital.core.RigModels.IC7300.id || gatewayComValue in 1..255
+                        val gatewayValid = !gatewayModel || gatewayComValue in 1..255
                         if (address.isNotBlank() && user.isNotBlank() && password.isNotBlank() && cp in 1..65535 && sp in 1..65535 && ap in 1..65535 && cp != sp && cp != ap && sp != ap && gatewayValid) {
-                            vm.updateSettings { it.copy(rigModel = s.rigModel, wifiIp = address.trim(), wifiPort = cp, wifiCivPort = sp, wifiAudioPort = ap, gatewayComPort = if (gatewayValid) gatewayComValue else 3, useDefaultPorts = defaults, wifiUser = user.trim(), audio = AudioChoice.WIFI) }
+                            vm.updateSettings { it.copy(rigModel = s.rigModel, wifiIp = address.trim(), wifiPort = cp, wifiCivPort = sp, wifiAudioPort = ap, gatewayComPort = if (gatewayValid) gatewayComValue else 3, useDefaultPorts = if (gatewayModel) true else defaults, wifiUser = user.trim(), audio = AudioChoice.WIFI) }
                             val old = profiles.firstOrNull { it.address == address.trim() && it.user == user.trim() }
                             val profile = (old ?: RadioProfile(name = address.trim(), address = address.trim(), user = user.trim(), password = password)).copy(
                                 address = address.trim(), user = user.trim(), password = password, model = s.rigModel,
                                 controlPort = cp, serialPort = sp, audioPort = ap,
                                 gatewayComPort = gatewayCom.toIntOrNull()?.coerceIn(1, 255) ?: 3,
-                                useDefaultPorts = defaults,
+                                useDefaultPorts = if (gatewayModel) true else defaults,
                             )
                             pendingProfile = profile
                             val generation = IcomNet.connect(ctx, address.trim(), cp, user.trim(), password, if (defaults) -1 else sp, if (defaults) -1 else ap, powerOn = true, modelId = s.rigModel)
@@ -370,7 +367,7 @@ fun SettingsScreen(vm: MainViewModel) {
                         IcomNet.disconnect {
                             RadioService.stop(ctx)
                             ArchOverlayService.stop(ctx)
-                            vm.updateSettings { it.copy(audio = AudioChoice.AUTO, backgroundKeepAlive = false, backgroundAudio = false, floatingPtt = false) }
+                            vm.updateSettings { it.copy(audio = AudioChoice.WIFI, backgroundKeepAlive = false, backgroundAudio = false, floatingPtt = false) }
                         }
                     },
                 )
@@ -381,7 +378,7 @@ fun SettingsScreen(vm: MainViewModel) {
                     loc = it.filter(Char::isLetterOrDigit).take(6)
                     if (loc.isBlank() || LOCATOR.matches(loc)) vm.updateSettings { old -> old.copy(locator = loc) }
                 })
-                AUDIO -> AudioSection(vm, s, usbAudio)
+                AUDIO -> AudioSection(vm, s)
                 DISPLAY -> DisplaySection(vm, s)
                 FIRMWARE -> FirmwareSection()
                 UPDATE -> UpdateSection(updater) { updateStatus = it }
@@ -399,7 +396,6 @@ private fun SettingsHome(
     callsign: String,
     address: String,
     modelName: String,
-    audio: AudioChoice,
     floatingPtt: Boolean,
     refreshFps: Int,
     logCount: Int,
@@ -408,13 +404,13 @@ private fun SettingsHome(
     onExit: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp)) {
-        uk.hamdigital.ui.Text("ARCH-ICOM  " + version, color = Pal.Cyan, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        uk.hamdigital.ui.Text("ARCH-ICOM海能达版  " + version, color = Pal.Cyan, fontWeight = FontWeight.Bold, fontSize = 18.sp)
         uk.hamdigital.ui.Text(if (connected) "电台已连接 · " + address else "电台未连接 · " + address.ifBlank { "尚未保存地址" }, color = if (connected) Pal.Green else Pal.Muted, fontSize = 12.sp)
     }
     GroupTitle("电台与操作")
     SettingsRow(Icons.Filled.Wifi, "电台连接", address.ifBlank { "IP、账号、端口与电台档案" }, Pal.Cyan) { onSection(CONNECTION) }
     SettingsRow(Icons.Filled.Person, "我的台站", callsign.ifBlank { "呼号与网格" }, Pal.Amber) { onSection(STATION) }
-    SettingsRow(Icons.AutoMirrored.Filled.VolumeUp, "音频与发射", audioLabel(audio) + " · 悬浮PTT " + if (floatingPtt) "开" else "关", Color(0xFF70D4B4)) { onSection(AUDIO) }
+    SettingsRow(Icons.AutoMirrored.Filled.VolumeUp, "音频与发射", "电台网络直连 · 悬浮PTT " + if (floatingPtt) "开" else "关", Color(0xFF70D4B4)) { onSection(AUDIO) }
     SettingsRow(Icons.Filled.Palette, "显示与频谱", "刷新率 $refreshFps FPS", Color(0xFF65AFFF)) { onSection(DISPLAY) }
     SettingsRow(Icons.Filled.Memory, "机型与固件", modelName + " · 自动识别/手动选择", Pal.Cyan) { onSection(FIRMWARE) }
     GroupTitle("记录与帮助")
@@ -470,16 +466,17 @@ private fun ConnectionSection(
     if (modelId == uk.hamdigital.core.RigModels.IC7300.id) {
         GroupTitle("RS-BA1 网关")
         CompactField(gatewayCom, { onGatewayCom(it.filter(Char::isDigit).take(3)) }, "Server 端虚拟 COM 口（例如 3）", Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
-        uk.hamdigital.ui.Text("该号码必须与 Server PC 上使用的虚拟串口编号一致。ARCH-ICOM 通过 UDP 建立 CI-V 通道，不需要手机上再安装虚拟串口驱动。", color = Pal.Muted, fontSize = 10.sp, lineHeight = 15.sp)
+        uk.hamdigital.ui.Text("该号码必须与 Server PC 上使用的虚拟串口编号一致。ARCH-ICOM海能达版 通过 UDP 建立 CI-V 通道，不需要手机上再安装虚拟串口驱动。", color = Pal.Muted, fontSize = 10.sp, lineHeight = 15.sp)
     }
     if (connected) uk.hamdigital.ui.Text("连接期间不能更改电台型号；请先断开连接。", color = Pal.Muted, fontSize = 10.sp)
     GroupTitle("网络地址")
     CompactField(address, onAddress, "地址（IP 或域名）", Modifier.fillMaxWidth())
+    val gatewayModel = modelId == uk.hamdigital.core.RigModels.IC7300.id
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(defaults, onDefaults)
-        uk.hamdigital.ui.Text("使用默认端口 50001 / 50002 / 50003", color = Pal.Text, fontSize = 12.sp)
+        Checkbox(if (gatewayModel) true else defaults, { if (!gatewayModel) onDefaults(it) })
+        uk.hamdigital.ui.Text(if (gatewayModel) "网关固定端口 50001 / 50002 / 50003" else "使用默认端口 50001 / 50002 / 50003", color = Pal.Text, fontSize = 12.sp)
     }
-    if (!defaults) Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+    if (!gatewayModel && !defaults) Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         CompactField(control, onControl, "控制", Modifier.weight(1f))
         CompactField(serial, onSerial, "串口", Modifier.weight(1f))
         CompactField(audio, onAudio, "音频", Modifier.weight(1f))
@@ -501,15 +498,11 @@ private fun StationSection(call: String, loc: String, onCall: (String) -> Unit, 
     GroupTitle("本台资料")
     CompactField(call, onCall, "呼号", Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters))
     CompactField(loc, onLoc, "Maidenhead 网格", Modifier.fillMaxWidth(), isError = loc.isNotBlank() && !LOCATOR.matches(loc), keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters))
-    uk.hamdigital.ui.Text("示例：呼号 BG2GA，网格 PN35AA。通联日志会使用这些资料。", color = Pal.Muted, fontSize = 11.sp, lineHeight = 16.sp)
 }
 
 @Composable
-private fun AudioSection(vm: MainViewModel, s: uk.hamdigital.core.Settings, usbAudio: String?) {
+private fun AudioSection(vm: MainViewModel, s: uk.hamdigital.core.Settings) {
     val ctx = LocalContext.current
-    GroupTitle("接收音频")
-    AudioChoice.entries.forEach { choice -> ChoiceRow(audioLabel(choice), s.audio == choice) { vm.updateSettings { it.copy(audio = choice) } } }
-    uk.hamdigital.ui.Text(usbAudio?.let { "已发现 USB 音频：" + it } ?: "未发现 USB 音频", color = if (usbAudio != null) Pal.Green else Pal.Muted, fontSize = 11.sp)
     GroupTitle("后台")
     ToggleRow("后台常驻", "息屏或切到其他应用时保持电台连接；会持有低功耗锁，耗电略增", s.backgroundKeepAlive) { enabled ->
         vm.updateSettings {
@@ -522,7 +515,7 @@ private fun AudioSection(vm: MainViewModel, s: uk.hamdigital.core.Settings, usbA
             ArchFloatingPttService.refresh(ctx)
         }
     }
-    ToggleRow("后台音频", "APP 在后台时继续播放电台接收音频；默认关闭，需要耗电和流量", s.backgroundAudio) { enabled ->
+    ToggleRow("后台音频", "APP 在后台时继续播放电台接收音频；默认开启，会略增耗电和流量", s.backgroundAudio) { enabled ->
         vm.updateSettings { it.copy(backgroundAudio = enabled, backgroundKeepAlive = if (enabled) true else it.backgroundKeepAlive) }
         if (enabled) RadioService.start(ctx)
     }
@@ -567,6 +560,8 @@ private fun AudioSection(vm: MainViewModel, s: uk.hamdigital.core.Settings, usbA
     OutlinedButton({ ArchOverlayService.openPermissionSettings(ctx) }, Modifier.fillMaxWidth()) {
         uk.hamdigital.ui.Text("打开系统悬浮窗权限设置")
     }
+    ExternalPttSettings(vm, s)
+    GroupTitle("发射音频")
     var txLevel by remember(s.txLevel) { mutableFloatStateOf(s.txLevel.toFloat()) }
     uk.hamdigital.ui.Text("发射音频电平 " + txLevel.toInt() + "%", color = Pal.Text, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
     Slider(txLevel, { txLevel = it }, valueRange = 1f..100f, onValueChangeFinished = { vm.updateSettings { it.copy(txLevel = txLevel.toInt()) } })
@@ -589,8 +584,8 @@ private fun DisplaySection(vm: MainViewModel, s: uk.hamdigital.core.Settings) {
 @Composable
 private fun FirmwareSection() {
     GroupTitle("兼容范围")
-    uk.hamdigital.ui.Text("ARCH-ICOM 当前支持内置 LAN 的 IC-705、IC-7300MK2 和 IC-9700。收音机型号自动从 CI-V 地址识别，也可在“电台连接”中手动指定。", color = Pal.Text2, fontSize = 12.sp, lineHeight = 17.sp)
-    uk.hamdigital.ui.Text("IC-7300 原版没有内置 LAN/WiFi；ARCH-ICOM 通过用户自己的 RS-BA1 Server PC 网关连接，并要求填写网关虚拟 COM 口编号。本应用不会把 IC-7300 伪装成内置 LAN 机型。", color = Pal.Amber, fontSize = 12.sp, lineHeight = 17.sp)
+    uk.hamdigital.ui.Text("ARCH-ICOM海能达版 当前支持内置 LAN 的 IC-705、IC-7300MK2 和 IC-9700。收音机型号自动从 CI-V 地址识别，也可在“电台连接”中手动指定。", color = Pal.Text2, fontSize = 12.sp, lineHeight = 17.sp)
+    uk.hamdigital.ui.Text("IC-7300 原版没有内置 LAN/WiFi；ARCH-ICOM海能达版 通过用户自己的 RS-BA1 Server PC 网关连接，并要求填写网关虚拟 COM 口编号。本应用不会把 IC-7300 伪装成内置 LAN 机型。", color = Pal.Amber, fontSize = 12.sp, lineHeight = 17.sp)
     uk.hamdigital.ui.Text("远程发射必须开启电台本机 TX Time-out Timer，并确认假负载或天线、功率与 SWR。", color = Pal.Muted, fontSize = 11.sp, lineHeight = 16.sp)
 }
 
@@ -604,7 +599,7 @@ private fun UpdateSection(updater: Updater?, onStatus: (String) -> Unit) {
 @Composable
 private fun AboutSection() {
     GroupTitle("关于作者")
-    uk.hamdigital.ui.Text("ARCH-ICOM  " + BuildConfigInfo.VERSION, color = Pal.Cyan, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+    uk.hamdigital.ui.Text("ARCH-ICOM海能达版  " + BuildConfigInfo.VERSION, color = Pal.Cyan, fontWeight = FontWeight.Bold, fontSize = 17.sp)
     uk.hamdigital.ui.Text("作者：BG2GA", color = Pal.Text, fontSize = 13.sp)
     uk.hamdigital.ui.Text("邮箱：bg2ga@by2aa.org.cn", color = Pal.Text2, fontSize = 12.sp)
     uk.hamdigital.ui.Text("项目主页：https://arch.hljrsa.cn", color = Pal.Text2, fontSize = 12.sp)
@@ -623,7 +618,7 @@ private fun AboutSection() {
     )
     GroupTitle("第三方与商标")
     uk.hamdigital.ui.Text(
-        "ARCH-ICOM 与 Icom Inc.、Yaesu Musen、D-STAR 相关组织及其他设备厂商无隶属、赞助、认证或授权关系。IC-705、Icom、D-STAR 等名称和商标归其各自权利人所有。软件包含的第三方开源组件分别适用其原始许可证；开源许可证中的免责和责任限制条款同样适用于相应组件。\n\n" +
+        "ARCH-ICOM海能达版 与 Icom Inc.、Yaesu Musen、D-STAR 相关组织及其他设备厂商无隶属、赞助、认证或授权关系。IC-705、Icom、D-STAR 等名称和商标归其各自权利人所有。软件包含的第三方开源组件分别适用其原始许可证；开源许可证中的免责和责任限制条款同样适用于相应组件。\n\n" +
         "本软件不用于生命救援、医疗、航空、航海、公共安全、军事或其他要求高可靠性的关键通信场景。不得将本软件作为紧急通信或人身安全的唯一手段。",
         color = Pal.Muted,
         fontSize = 11.sp,
@@ -632,7 +627,7 @@ private fun AboutSection() {
 }
 
 @Composable
-private fun GroupTitle(text: String) {
+internal fun GroupTitle(text: String) {
     uk.hamdigital.ui.Text(text, color = Pal.Muted, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, letterSpacing = 0.4.sp, modifier = Modifier.padding(top = 14.dp, bottom = 5.dp, start = 4.dp))
 }
 
@@ -681,9 +676,3 @@ private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onCheck
     }
 }
 
-private fun audioLabel(choice: AudioChoice): String = when (choice) {
-    AudioChoice.AUTO -> "自动：USB 优先"
-    AudioChoice.USB -> "仅电台 USB"
-    AudioChoice.MIC -> "手机麦克风"
-    AudioChoice.WIFI -> "电台网络直连"
-}

@@ -14,6 +14,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
@@ -43,7 +45,7 @@ class ArchOverlayService : Service() {
 
         fun start(ctx: Context) {
             if (!canDraw(ctx)) return
-            runCatching { ctx.startForegroundService(Intent(ctx, ArchOverlayService::class.java)) }
+            runCatching { ContextCompat.startForegroundService(ctx, Intent(ctx, ArchOverlayService::class.java)) }
         }
 
         fun stop(ctx: Context) { ctx.stopService(Intent(ctx, ArchOverlayService::class.java)) }
@@ -67,18 +69,21 @@ class ArchOverlayService : Service() {
         live = this
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "悬浮 PTT", NotificationManager.IMPORTANCE_LOW).apply {
-            description = "ARCH-ICOM 系统悬浮 PTT"
-        })
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "悬浮 PTT", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "ARCH-ICOM海能达版 系统悬浮 PTT"
+            })
+        }
         if (!startForegroundCompat()) return
         collect()
     }
 
     private fun buildNotification(): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, CHANNEL)
+        return NotificationCompat.Builder(this, CHANNEL)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
             .setSmallIcon(R.drawable.ic_launcher_fg)
-            .setContentTitle("ARCH-ICOM · 悬浮 PTT")
+            .setContentTitle("ARCH-ICOM海能达版 · 悬浮 PTT")
             .setContentText("系统悬浮 PTT 已开启")
             .setContentIntent(open)
             .setOngoing(true)

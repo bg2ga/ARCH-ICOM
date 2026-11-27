@@ -1,4 +1,4 @@
-// ARCH-ICOM visual system: Apple's current iOS clarity and grouped-surface rhythm, adapted to an Android radio console.
+// ARCH-ICOM海能达版 visual system: Apple's current iOS clarity and grouped-surface rhythm, adapted to an Android radio console.
 package uk.hamdigital.ui
 
 import androidx.compose.animation.core.Spring

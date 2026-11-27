@@ -39,7 +39,7 @@ data class Qso(
 }
 
 object Logbook {
-    private const val HEADER = "ARCH-ICOM log\n<ADIF_VER:5>3.1.4 <PROGRAMID:17>ARCH-ICOM <EOH>\n" // the file's header
+    private const val HEADER = "ARCH-ICOM海能达版 log\n<ADIF_VER:5>3.1.4 <PROGRAMID:17>ARCH-ICOM海能达版 <EOH>\n" // the file's header
     private val _qsos = MutableStateFlow<List<Qso>>(emptyList()) // the log, newest first
     val qsos: StateFlow<List<Qso>> = _qsos
     private var store: File? = null                   // log.adi, once loaded

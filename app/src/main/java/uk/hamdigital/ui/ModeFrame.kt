@@ -66,7 +66,7 @@ fun ModeFrame(
             .systemBarsPadding(),
     ) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 2.dp),
+            Modifier.fillMaxWidth().heightIn(min = 42.dp).padding(start = 7.dp, end = 7.dp, top = 1.dp, bottom = 1.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (showBack) {
@@ -80,10 +80,10 @@ fun ModeFrame(
                 withStyle(SpanStyle(
                     color = if (title.startsWith("ARCH-ICOM")) Pal.Text else Pal.Text2,
                     fontWeight = FontWeight.Bold,
-                    fontSize = if (title.startsWith("ARCH-ICOM")) 18.sp else 21.sp,
+                    fontSize = if (title.startsWith("ARCH-ICOM")) 15.sp else 17.sp,
                 )) { append(title) }
                 if (!titleBadge.isNullOrBlank()) {
-                    withStyle(SpanStyle(color = Pal.Cyan, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)) {
+                    withStyle(SpanStyle(color = Pal.Cyan, fontWeight = FontWeight.SemiBold, fontSize = 10.sp)) {
                         append(" · ")
                         append(titleBadge)
                     }
@@ -93,15 +93,15 @@ fun ModeFrame(
                 titleText,
                 fontFamily = OrbitronFamily,
                 letterSpacing = (-0.3).sp,
-                lineHeight = 22.sp,
+                lineHeight = 18.sp,
                 maxLines = 1,
                 softWrap = false,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(start = if (showBack) 10.dp else 2.dp),
+                modifier = Modifier.weight(1f).padding(start = if (showBack) 7.dp else 2.dp),
             )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) { actions() }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) { actions() }
         }
-        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp).padding(top = 2.dp), content = content)
+        Column(Modifier.fillMaxSize().padding(horizontal = 4.dp).padding(top = 1.dp), content = content)
     }
 }
 
@@ -109,15 +109,13 @@ fun ModeFrame(
 class RxState { var error by mutableStateOf<String?>(null); var running by mutableStateOf(false) } // what went wrong / capturing
 
 @Composable
-fun rememberRx(rate: Int, block: Int, choice: AudioChoice, monitorWifi: Boolean = true, sink: (ShortArray, Int) -> Unit): RxState {
+fun rememberRx(rate: Int, block: Int, monitorWifi: Boolean = true, keepInBackground: Boolean = false, sink: (ShortArray, Int) -> Unit): RxState {
     val ctx = LocalContext.current
     val st = remember { RxState() }
     val audioOwner = remember { Any() }
-    val usbPresent = remember(choice) { AudioIn.usbInput(ctx) != null }
-    val wifiLoggedIn by uk.hamdigital.rig.IcomNet.loginState.collectAsStateWithLifecycle()
-    val actualChoice = if (wifiLoggedIn || uk.hamdigital.rig.IcomNet.loggedIn) AudioChoice.WIFI else choice
-    val useWifi = actualChoice == AudioChoice.WIFI || (actualChoice == AudioChoice.AUTO && uk.hamdigital.rig.IcomNet.loggedIn)
-    val monitorRx = monitorWifi && (useWifi || actualChoice == AudioChoice.USB || (actualChoice == AudioChoice.AUTO && usbPresent))
+    val actualChoice = AudioChoice.WIFI
+    val useWifi = true
+    val monitorRx = monitorWifi
     fun go(use: AudioChoice) {
         val monitored: (ShortArray, Int) -> Unit = { b, n ->
             if (monitorRx) AudioOut.writePcm(b, n, rate)
@@ -127,16 +125,18 @@ fun rememberRx(rate: Int, block: Int, choice: AudioChoice, monitorWifi: Boolean 
         st.running = st.error == null
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) go(actualChoice) else st.error = "未允许音频权限，请到 Android 设置 > 应用 > ARCH-ICOM > 权限中开启"
+        if (ok) go(actualChoice) else st.error = "未允许音频权限，请到 Android 设置 > 应用 > ARCH-ICOM海能达版 > 权限中开启"
     }
     DisposableEffect(actualChoice) {
         if (monitorRx) AudioOut.open(audioOwner)
         if (useWifi || AudioIn.allowed(ctx)) go(actualChoice)
         else ask.launch(android.Manifest.permission.RECORD_AUDIO)
         onDispose {
-            AudioIn.stop(st)
-            st.running = false
-            if (monitorRx) AudioOut.close(audioOwner)
+            if (!keepInBackground) {
+                AudioIn.stop(st)
+                st.running = false
+                if (monitorRx) AudioOut.close(audioOwner)
+            }
         }
     }
     return st

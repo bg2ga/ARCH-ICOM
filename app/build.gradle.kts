@@ -1,12 +1,12 @@
 import java.util.Properties                          // keystore.properties reader
 
-// ARCH-ICOM multi-model direct-control app: Kotlin + Jetpack Compose.
+// ARCH ICOM高级版 multi-model direct-control app: Kotlin + Jetpack Compose.
 plugins {
     alias(libs.plugins.android.application)          // Android app
     alias(libs.plugins.kotlin.compose)               // Compose compiler
 }
 
-// ARCH-ICOM release signing comes from the private build-server environment.
+// ARCH ICOM高级版 release signing comes from the private build-server environment.
 val signing = Properties().apply {
     val store = System.getenv("IC705_KEYSTORE")
     if (!store.isNullOrBlank()) {
@@ -19,7 +19,7 @@ val signing = Properties().apply {
 
 val buildingRelease = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
 if (buildingRelease && signing.getProperty("storeFile") == null) {
-    throw GradleException("ARCH-ICOM release signing is required: set IC705_KEYSTORE, IC705_KEYSTORE_PASSWORD, IC705_KEY_ALIAS and IC705_KEY_PASSWORD")
+    throw GradleException("ARCH ICOM高级版 release signing is required: set IC705_KEYSTORE, IC705_KEYSTORE_PASSWORD, IC705_KEY_ALIAS and IC705_KEY_PASSWORD")
 }
 
 android {
@@ -27,11 +27,11 @@ android {
     compileSdk = 37                                  // Android 17 APIs (the current Compose libraries need them)
 
     defaultConfig {
-        applicationId = "cn.arch.arch705.basic"              // retained so 1.0.x users can upgrade in place
-        minSdk = 26                                  // Android 8.0 and newer
+        applicationId = "cn.arch.icom.hytera"              // retained so ARCH-705 2.5.0 users can upgrade in place
+        minSdk = 25                                  // PDC760 runs Android 7.1.2 (API 25)
         targetSdk = 35                               // Android 15 behaviour
-        versionCode = 9
-        versionName = "1.1.7"
+        versionCode = 2
+        versionName = "1.0.1-HYTERA"
     }
 
     signingConfigs {
@@ -56,6 +56,7 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17 // Java 17
         targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = true
     }
     buildFeatures { compose = true; buildConfig = true } // Jetpack Compose; BuildConfig (VERSION_NAME for the startup screen and Guide)
 }
@@ -77,6 +78,7 @@ dependencies {
     implementation(libs.usb.serial)                            // USB serial (CDC-ACM) for the IC-705 CI-V port (MIT)
     debugImplementation(libs.androidx.ui.tooling)              // layout inspector
     testImplementation("junit:junit:4.13.2")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }
 
 

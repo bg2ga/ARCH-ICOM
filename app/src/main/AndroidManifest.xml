@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- ARCH-ICOM direct IC-705 remote control. -->
+<!-- ARCH-ICOM海能达版 direct IC-705 remote control. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />           <!-- receive audio: the IC-705 over USB, or the microphone (asked on first use) -->

@@ -1,33 +1,38 @@
-﻿# ARCH-ICOM
+﻿# ARCH-ICOM 海能达版
 
-ARCH-ICOM 是 ARCH-705 基础版的 1.1.x 升级版，继续使用 `cn.arch.arch705.basic` 和原有签名，因此会原地升级基础版并保留已保存的地址、账号、密码和频道。它不会覆盖或升级包名不同的原 ARCH-705（`cn.arch.ic705remote`）。
+ARCH-ICOM 海能达版是面向海能达 PDC760（Android 7.1.2 / API 25）的定制 Android 直连客户端。
 
-## 功能
+## 版本
 
-- 手机直接连接 IC-705、IC-7300MK2 或 IC-9700 的内置网络接口，不使用第三方中转服务器。
-- IC-705/IC-7300MK2/IC-9700 标准 CI-V 控制、音频、频谱、S 表、PTT、频率、模式和常用控制。
-- IC-9700 双接收机型同时轮询并显示 VFO A/B 两路频率和模式，并提供双频接收开关。
-- 主界面标题显示当前电台型号；后台常驻使用低功耗锁保持连接，息屏或切换 App 后可直接恢复控制页。
-- IC-7300 原版没有内置 LAN/WiFi，不提供手机网络直连。
-- 多电台档案、登录信息持久化、自动登录、频道、日志、后台驻留、悬浮 PTT 和在线更新。
-- 不包含手机端 SDR/DSP 数字语音或数据模式解码器。
+- Application ID：`cn.arch.icom.hytera`
+- 当前版本：`1.0.1-HYTERA / versionCode 2`
+- Git 分支：`hytera`
+- APK SHA-256：`3cd05423eeecc1b16153a11d4bd64548460700cbb7a4935247df4ab5b422e98e`
+- 发布源码树 SHA-256：`50f5a18aa70c428d302fa1c99d07f2ba338a3eec9d45f8d42d2cc36f6946aca6`
 
-## 发布信息
+## PDC760 定制
 
-- Application ID：`cn.arch.arch705.basic`
-- 当前版本：`1.1.7 / versionCode 9`
-- OTA 清单：`https://hljrsa.cn:50113/releases/ota/arch705-basic-version.json`
-- 下载目录：`https://hljrsa.cn:50113/releases/apps/arch705-basic/`
-- 签名证书 SHA-256：`7135df1c441a3c864865d6b8f085e7d40e7d6c4f71389a6500c76ee8ff6c3f6c`
+- 支持海能达保留键码 90/91/92 与 `com.hytera.ptt.event` 实体 PTT 广播。
+- PDC760 顶屏显示当前 IC-705 频率、模式和状态。
+- APP 安全门禁通过后才点亮系统 POC 发射状态；拒绝发射时立即熄灭。
+- 实体 PTT 松开事件丢失时使用 15 秒安全超时发送 Icom OFF。
+- PDC760 单页卡片布局、CH/BAND 快捷选择、固定黑色状态栏。
+- 保留普通 ARCH-ICOM 多机型控制、音频、频谱、频道、日志、后台驻留和 OTA 能力。
+
+## 连接
+
+- 支持 IC-705、IC-7300MK2、IC-9700 直连。
+- IC-7300 原版需通过用户自有 RS-BA1 Server PC 网关。
+- 直连 UDP 协议不提供 TLS/DTLS 加密，不应直接暴露到公网。
 
 ## 构建
 
-Android 构建只在 96 构建服务器的 Docker Android Builder 中完成：
-
 ```bash
-tools/build-arch705-basic-release.sh
+./gradlew clean testDebugUnitTest lintDebug assembleRelease
 ```
+
+正式发布使用外部签名环境。仓库不包含 keystore、密码、`local.properties` 或 APK/AAB 文件。
 
 ## 许可
 
-GNU GPL v3.0。第三方组件和许可证见 `THIRD_PARTY_NOTICES.md`。
+GNU GPL v3.0。第三方组件见 `THIRD_PARTY_NOTICES.md`。

@@ -1,14 +1,15 @@
 ﻿# Corresponding source
 
-Repository: ARCH-ICOM Android direct-connect app
+Branch: `hytera`
 
-- Version: 1.1.7
-- versionCode: 9
-- Package: `cn.arch.arch705.basic`
-- Released source tree SHA-256: `33f0476f9120b9a4072052454c9696e967886e0b09f3b349e6cd3617fcfaaf9a`
-- APK SHA-256: `5357c5196dc8b0bf47a1079956743fcadeea345e33e2711f40f3c338887e5a4e`
+- Application: ARCH-ICOM Hytera PDC760 edition
+- Version: 1.0.1-HYTERA
+- versionCode: 2
+- Package: `cn.arch.icom.hytera`
+- Official release source tree SHA-256: `50f5a18aa70c428d302fa1c99d07f2ba338a3eec9d45f8d42d2cc36f6946aca6`
+- Published APK SHA-256: `3cd05423eeecc1b16153a11d4bd64548460700cbb7a4935247df4ab5b422e98e`
 - License: GNU GPL v3.0
 
-This repository is based on the official `ARCH-ICOM-source-1.1.7.tar.gz` release source archive. It excludes private signing infrastructure and generated APK/AAB files.
+The application source matches the official 1.0.1-HYTERA release. This public branch adds corrected repository documentation and excludes signing infrastructure and generated artifacts.
 
-Third-party components remain subject to their original licenses in `THIRD_PARTY_NOTICES.md` and source directories.
+Third-party components remain subject to the notices in `THIRD_PARTY_NOTICES.md` and source subdirectories.
