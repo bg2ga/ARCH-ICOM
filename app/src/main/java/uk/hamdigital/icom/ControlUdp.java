@@ -15,7 +15,7 @@ import java.util.TimerTask;
 
 public class ControlUdp extends IcomUdpBase {
     private static final String TAG = "ControlUdp";
-    public final String APP_NAME = "ARCH-ICOM";
+    public final String APP_NAME = "ARCH ICOM高级版";
 
     //与采样率有关，每20ms发送的样本数12000/50=240=F0，实际字节数是（16bit），还要乘以2，也就是480字节
 

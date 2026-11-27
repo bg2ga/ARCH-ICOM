@@ -29,7 +29,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Secure OTA updater for ARCH-ICOM. */
+/** Secure OTA updater for ARCH ICOM高级版. */
 public final class Updater {
     public interface StatusListener { void onStatus(String status); }
 
@@ -291,7 +291,7 @@ public final class Updater {
         if (activity.isFinishing() || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) return;
         if (Build.VERSION.SDK_INT >= 26 && !activity.getPackageManager().canRequestPackageInstalls()) {
             activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE).edit().putString(KEY_PENDING_APK, apk.getAbsolutePath()).apply();
-            showInfo("需要安装权限", "请允许“ARCH-ICOM”安装未知应用，返回后会继续安装。", "打开设置", () -> {
+            showInfo("需要安装权限", "请允许“ARCH ICOM高级版”安装未知应用，返回后会继续安装。", "打开设置", () -> {
                 activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         Uri.parse("package:" + activity.getPackageName())));
             });

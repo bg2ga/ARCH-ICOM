@@ -261,7 +261,7 @@ internal class ArchPttOverlayView(
     init {
         setLayerType(LAYER_TYPE_SOFTWARE, null)
         elevation = dp(8f)
-        contentDescription = "ARCH-ICOM 悬浮 PTT"
+        contentDescription = "ARCH ICOM高级版 悬浮 PTT"
     }
 
     override fun performClick(): Boolean {

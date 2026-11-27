@@ -78,9 +78,9 @@ fun ModeFrame(
             } else Spacer(Modifier.width(2.dp))
             val titleText = buildAnnotatedString {
                 withStyle(SpanStyle(
-                    color = if (title.startsWith("ARCH-ICOM")) Pal.Text else Pal.Text2,
+                    color = if (title.startsWith("ARCH ICOM高级版")) Pal.Text else Pal.Text2,
                     fontWeight = FontWeight.Bold,
-                    fontSize = if (title.startsWith("ARCH-ICOM")) 18.sp else 21.sp,
+                    fontSize = if (title.startsWith("ARCH ICOM高级版")) 18.sp else 21.sp,
                 )) { append(title) }
                 if (!titleBadge.isNullOrBlank()) {
                     withStyle(SpanStyle(color = Pal.Cyan, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)) {
@@ -109,6 +109,10 @@ fun ModeFrame(
 class RxState { var error by mutableStateOf<String?>(null); var running by mutableStateOf(false) } // what went wrong / capturing
 
 @Composable
+fun rememberRx(rate: Int, block: Int, choice: AudioChoice, monitorWifi: Boolean = true, keepInBackground: Boolean = false, sink: (ShortArray, Int) -> Unit): RxState =
+    rememberRx(rate, block, monitorWifi, keepInBackground, sink)
+
+@Composable
 fun rememberRx(rate: Int, block: Int, monitorWifi: Boolean = true, keepInBackground: Boolean = false, sink: (ShortArray, Int) -> Unit): RxState {
     val ctx = LocalContext.current
     val st = remember { RxState() }
@@ -125,7 +129,7 @@ fun rememberRx(rate: Int, block: Int, monitorWifi: Boolean = true, keepInBackgro
         st.running = st.error == null
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) go(actualChoice) else st.error = "未允许音频权限，请到 Android 设置 > 应用 > ARCH-ICOM > 权限中开启"
+        if (ok) go(actualChoice) else st.error = "未允许音频权限，请到 Android 设置 > 应用 > ARCH ICOM高级版 > 权限中开启"
     }
     DisposableEffect(actualChoice) {
         if (monitorRx) AudioOut.open(audioOwner)

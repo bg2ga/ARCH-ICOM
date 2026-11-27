@@ -40,10 +40,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.schedule
 
-private fun IcomUdpBase?.recoveryCheckpoint(innerSeq: Short = 0, civAddress: Int = 0): IcomStreamCheckpoint? {
+private fun IcomUdpBase?.recoveryCheckpoint(innerSeq: Short = 0): IcomStreamCheckpoint? {
     val udp = this ?: return null
     if (udp.localId == 0 || udp.remoteId == 0 || udp.localPort !in 1..65535 || udp.rigPort !in 1..65535) return null
-    return IcomStreamCheckpoint(udp.localId, udp.remoteId, udp.localPort, udp.rigPort, udp.trackedSeq, innerSeq, civAddress)
+    return IcomStreamCheckpoint(udp.localId, udp.remoteId, udp.localPort, udp.rigPort, udp.trackedSeq, innerSeq)
 }
 
 internal enum class NetworkRoutePreference { DEFAULT, WIFI }
@@ -524,8 +524,7 @@ object IcomNet {
                 control.rigToken,
                 control.trackedSeq,
                 control.innerSeq,
-                pttRequested,
-                control.civUdp?.let { it.recoveryCheckpoint(it.civSeq, it.civAddress.toInt() and 0xFF) },
+                control.civUdp?.let { it.recoveryCheckpoint(it.civSeq) },
                 control.audioUdp?.recoveryCheckpoint(),
             )
         }
@@ -545,8 +544,7 @@ object IcomNet {
             control.rigToken,
             control.trackedSeq,
             control.innerSeq,
-            pttRequested,
-            control.civUdp?.let { it.recoveryCheckpoint(it.civSeq, it.civAddress.toInt() and 0xFF) },
+            control.civUdp?.let { it.recoveryCheckpoint(it.civSeq) },
             control.audioUdp?.recoveryCheckpoint(),
         )
     }
@@ -887,7 +885,6 @@ object IcomNet {
             pttRequested = on
             pttRequestedAtMs = if (on) System.currentTimeMillis() else 0L
             pttAuthorizedUntilMs = if (on) pttRequestedAtMs + 30_000L else 0L
-            target?.let { saveSessionCheckpoint(it, r) }
             var sent = false
             repeat(if (on) 3 else 4) {
                 if (runCatching { r.setPttOn(on) }.isSuccess) sent = true

@@ -1,14 +1,14 @@
-# ARCH-ICOM 1.2.0
+# ARCH ICOM高级版 3.0.0
 
-小体积纯远程控制版，支持 IC-705、IC-7300MK2、IC-9700 直连和 IC-7300 RS-BA1 Server 网关。
+完整数据通信工具版，保留 FT8/FT4/FT2、WSPR、JS8、RTTY、CW、SSTV、FreeDV、WEFAX、APRS、FreeDATA 等功能。
 
 ## 发布信息
 
-- Git 分支：`main`
-- Application ID：`cn.arch.arch705.basic`
-- 当前版本：`1.2.0 / versionCode 12`
-- APK SHA-256：`04c4236c4326b9279d1d37f14ddb3496c7ce4ff4cab5681a9a2f53f1a7640ecb`
-- 发布清单记录的原始源码树 SHA-256：`aa87b318739701c40f03678666027d40142baf1b599d4b3e5351f24eb2eb636b`
+- Git 分支：`advanced`
+- Application ID：`cn.arch.ic705remote`
+- 当前版本：`3.0.0 / versionCode 41`
+- APK SHA-256：`6585518600aeb9158a9558d637349e0bacb604a5c8368419f214f7fa41d2279c`
+- 发布清单记录的原始源码树 SHA-256：`f831b74911a3a5a1586ad95af3536b3e39ecee5fd8965fa68425d91400c24da6`
 - 说明：GitHub 分支在正式源码包基础上附带了发布说明、许可证说明和 `.gitignore`，因此 GitHub 自动生成的分支归档哈希会与上方原始源码树指纹不同。
 
 ## 构建

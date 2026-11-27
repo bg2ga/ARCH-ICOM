@@ -1,12 +1,12 @@
 import java.util.Properties                          // keystore.properties reader
 
-// ARCH-ICOM multi-model direct-control app: Kotlin + Jetpack Compose.
+// The app module: Kotlin + Jetpack Compose UI, and the native decoders (open-source C/C++) built with the NDK (src/main/cpp).
 plugins {
     alias(libs.plugins.android.application)          // Android app
     alias(libs.plugins.kotlin.compose)               // Compose compiler
 }
 
-// ARCH-ICOM release signing comes from the private build-server environment.
+// ARCH-705 release signing comes from the private build-server environment.
 val signing = Properties().apply {
     val store = System.getenv("IC705_KEYSTORE")
     if (!store.isNullOrBlank()) {
@@ -19,19 +19,21 @@ val signing = Properties().apply {
 
 val buildingRelease = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
 if (buildingRelease && signing.getProperty("storeFile") == null) {
-    throw GradleException("ARCH-ICOM release signing is required: set IC705_KEYSTORE, IC705_KEYSTORE_PASSWORD, IC705_KEY_ALIAS and IC705_KEY_PASSWORD")
+    throw GradleException("ARCH-705 release signing is required: set IC705_KEYSTORE, IC705_KEYSTORE_PASSWORD, IC705_KEY_ALIAS and IC705_KEY_PASSWORD")
 }
 
 android {
     namespace = "uk.hamdigital"                      // Kotlin package / R class
     compileSdk = 37                                  // Android 17 APIs (the current Compose libraries need them)
+    ndkVersion = "30.0.16248370"                     // NDK from the SDK Manager
 
     defaultConfig {
-        applicationId = "cn.arch.arch705.basic"              // retained so 1.0.x users can upgrade in place
+        applicationId = "cn.arch.ic705remote"              // installed app id
         minSdk = 26                                  // Android 8.0 and newer
         targetSdk = 35                               // Android 15 behaviour
-        versionCode = 12
-        versionName = "1.2.0"
+        versionCode = 41
+        versionName = "3.0.0"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") } // phones and tablets (ARM); x86_64 (the emulator, a few old Intel tablets) left out from 0.12.0: 28 MB smaller - add it back here to run in the emulator
     }
 
     signingConfigs {
@@ -49,8 +51,7 @@ android {
         }
         release {
             signingConfigs.findByName("release")?.let { signingConfig = it } // signed with the release key when it is set up
-            isMinifyEnabled = true
-            isShrinkResources = true
+            isMinifyEnabled = false                  // no shrinking (keeps JNI names simple)
         }
     }
     compileOptions {
@@ -58,6 +59,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true; buildConfig = true } // Jetpack Compose; BuildConfig (VERSION_NAME for the startup screen and Guide)
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt") // the decoders
+            version = "4.1.2"                        // CMake from the SDK Manager
+        }
+    }
 }
 
 dependencies {

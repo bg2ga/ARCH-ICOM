@@ -71,7 +71,7 @@ object AudioIn {
             return null                               // (ready for the audio whenever the link is up: a link that is down, or reconnecting, is shown live by RxStatus - 0.9.0: it used to be a fixed error, so a page opened during a reconnect stayed "No audio")
         }
         wifi = false                                  // (a recording on the phone)
-        if (!allowed(ctx)) return "未允许麦克风权限，请在系统设置中授权 ARCH-ICOM"
+        if (!allowed(ctx)) return "未允许麦克风权限，请在系统设置中授权 ARCH ICOM高级版"
         val usb = if (choice == AudioChoice.MIC) null else usbInput(ctx) // the radio's sound card?
         if (choice == AudioChoice.USB && usb == null) return "未发现 IC-705 USB 音频，请连接 USB 线或在设置中选择 WiFi"
         val am = ctx.getSystemService(AudioManager::class.java) // does the phone offer an unprocessed source?

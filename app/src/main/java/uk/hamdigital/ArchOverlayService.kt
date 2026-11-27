@@ -68,7 +68,7 @@ class ArchOverlayService : Service() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "悬浮 PTT", NotificationManager.IMPORTANCE_LOW).apply {
-            description = "ARCH-ICOM 系统悬浮 PTT"
+            description = "ARCH ICOM高级版 系统悬浮 PTT"
         })
         if (!startForegroundCompat()) return
         collect()
@@ -78,7 +78,7 @@ class ArchOverlayService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher_fg)
-            .setContentTitle("ARCH-ICOM · 悬浮 PTT")
+            .setContentTitle("ARCH ICOM高级版 · 悬浮 PTT")
             .setContentText("系统悬浮 PTT 已开启")
             .setContentIntent(open)
             .setOngoing(true)

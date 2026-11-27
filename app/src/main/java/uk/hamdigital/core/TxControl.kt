@@ -34,4 +34,15 @@ object TxControl {
         Ic705.stopCw()
         Ic705.stopAtuForSafety()
     }
+
+    fun stopOthers(keep: Mode?) {
+        cancelTx()
+        if (keep != Mode.FT8 && FtQso.FT8.state.value.enabled) FtQso.FT8.halt()
+        if (keep != Mode.FT4 && FtQso.FT4.state.value.enabled) FtQso.FT4.halt()
+        if (keep != Mode.FT2 && FtQso.FT2.state.value.enabled) FtQso.FT2.halt()
+        if (keep != Mode.WSPR && WsprBeacon.state.value.enabled) WsprBeacon.enable(false)
+        if (keep != Mode.JS8 && Js8Tx.queued.value > 0) Js8Tx.halt()
+        if (keep == null || Transmitter.owner != keep.name) Transmitter.halt()
+        if (keep != Mode.CW) Ic705.stopCw()
+    }
 }

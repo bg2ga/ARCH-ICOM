@@ -404,7 +404,7 @@ private fun SettingsHome(
     onExit: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp)) {
-        uk.hamdigital.ui.Text("ARCH-ICOM  " + version, color = Pal.Cyan, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        uk.hamdigital.ui.Text("ARCH ICOM高级版  " + version, color = Pal.Cyan, fontWeight = FontWeight.Bold, fontSize = 18.sp)
         uk.hamdigital.ui.Text(if (connected) "电台已连接 · " + address else "电台未连接 · " + address.ifBlank { "尚未保存地址" }, color = if (connected) Pal.Green else Pal.Muted, fontSize = 12.sp)
     }
     GroupTitle("电台与操作")
@@ -466,7 +466,7 @@ private fun ConnectionSection(
     if (modelId == uk.hamdigital.core.RigModels.IC7300.id) {
         GroupTitle("RS-BA1 网关")
         CompactField(gatewayCom, { onGatewayCom(it.filter(Char::isDigit).take(3)) }, "Server 端虚拟 COM 口（例如 3）", Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
-        uk.hamdigital.ui.Text("该号码必须与 Server PC 上使用的虚拟串口编号一致。ARCH-ICOM 通过 UDP 建立 CI-V 通道，不需要手机上再安装虚拟串口驱动。", color = Pal.Muted, fontSize = 10.sp, lineHeight = 15.sp)
+        uk.hamdigital.ui.Text("该号码必须与 Server PC 上使用的虚拟串口编号一致。ARCH ICOM高级版 通过 UDP 建立 CI-V 通道，不需要手机上再安装虚拟串口驱动。", color = Pal.Muted, fontSize = 10.sp, lineHeight = 15.sp)
     }
     if (connected) uk.hamdigital.ui.Text("连接期间不能更改电台型号；请先断开连接。", color = Pal.Muted, fontSize = 10.sp)
     GroupTitle("网络地址")
@@ -584,8 +584,8 @@ private fun DisplaySection(vm: MainViewModel, s: uk.hamdigital.core.Settings) {
 @Composable
 private fun FirmwareSection() {
     GroupTitle("兼容范围")
-    uk.hamdigital.ui.Text("ARCH-ICOM 当前支持内置 LAN 的 IC-705、IC-7300MK2 和 IC-9700。收音机型号自动从 CI-V 地址识别，也可在“电台连接”中手动指定。", color = Pal.Text2, fontSize = 12.sp, lineHeight = 17.sp)
-    uk.hamdigital.ui.Text("IC-7300 原版没有内置 LAN/WiFi；ARCH-ICOM 通过用户自己的 RS-BA1 Server PC 网关连接，并要求填写网关虚拟 COM 口编号。本应用不会把 IC-7300 伪装成内置 LAN 机型。", color = Pal.Amber, fontSize = 12.sp, lineHeight = 17.sp)
+    uk.hamdigital.ui.Text("ARCH ICOM高级版 当前支持内置 LAN 的 IC-705、IC-7300MK2 和 IC-9700。收音机型号自动从 CI-V 地址识别，也可在“电台连接”中手动指定。", color = Pal.Text2, fontSize = 12.sp, lineHeight = 17.sp)
+    uk.hamdigital.ui.Text("IC-7300 原版没有内置 LAN/WiFi；ARCH ICOM高级版 通过用户自己的 RS-BA1 Server PC 网关连接，并要求填写网关虚拟 COM 口编号。本应用不会把 IC-7300 伪装成内置 LAN 机型。", color = Pal.Amber, fontSize = 12.sp, lineHeight = 17.sp)
     uk.hamdigital.ui.Text("远程发射必须开启电台本机 TX Time-out Timer，并确认假负载或天线、功率与 SWR。", color = Pal.Muted, fontSize = 11.sp, lineHeight = 16.sp)
 }
 
@@ -599,7 +599,7 @@ private fun UpdateSection(updater: Updater?, onStatus: (String) -> Unit) {
 @Composable
 private fun AboutSection() {
     GroupTitle("关于作者")
-    uk.hamdigital.ui.Text("ARCH-ICOM  " + BuildConfigInfo.VERSION, color = Pal.Cyan, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+    uk.hamdigital.ui.Text("ARCH ICOM高级版  " + BuildConfigInfo.VERSION, color = Pal.Cyan, fontWeight = FontWeight.Bold, fontSize = 17.sp)
     uk.hamdigital.ui.Text("作者：BG2GA", color = Pal.Text, fontSize = 13.sp)
     uk.hamdigital.ui.Text("邮箱：bg2ga@by2aa.org.cn", color = Pal.Text2, fontSize = 12.sp)
     uk.hamdigital.ui.Text("项目主页：https://arch.hljrsa.cn", color = Pal.Text2, fontSize = 12.sp)
@@ -618,7 +618,7 @@ private fun AboutSection() {
     )
     GroupTitle("第三方与商标")
     uk.hamdigital.ui.Text(
-        "ARCH-ICOM 与 Icom Inc.、Yaesu Musen、D-STAR 相关组织及其他设备厂商无隶属、赞助、认证或授权关系。IC-705、Icom、D-STAR 等名称和商标归其各自权利人所有。软件包含的第三方开源组件分别适用其原始许可证；开源许可证中的免责和责任限制条款同样适用于相应组件。\n\n" +
+        "ARCH ICOM高级版 与 Icom Inc.、Yaesu Musen、D-STAR 相关组织及其他设备厂商无隶属、赞助、认证或授权关系。IC-705、Icom、D-STAR 等名称和商标归其各自权利人所有。软件包含的第三方开源组件分别适用其原始许可证；开源许可证中的免责和责任限制条款同样适用于相应组件。\n\n" +
         "本软件不用于生命救援、医疗、航空、航海、公共安全、军事或其他要求高可靠性的关键通信场景。不得将本软件作为紧急通信或人身安全的唯一手段。",
         color = Pal.Muted,
         fontSize = 11.sp,

@@ -207,7 +207,7 @@ class MainActivity : ComponentActivity() {
 
     private fun showExitConfirmation() {
         AlertDialog.Builder(this)
-            .setTitle("退出 ARCH-ICOM")
+            .setTitle("退出 ARCH ICOM高级版")
             .setMessage("退出后会停止后台助手并通知当前电台结束远程会话，但不会清除已保存的地址和密码。确定退出吗？")
             .setPositiveButton("退出") { _, _ -> finishRemoteApplication() }
             .setNegativeButton("取消", null)

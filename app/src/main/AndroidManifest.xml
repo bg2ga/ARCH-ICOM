@@ -1,16 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- ARCH-ICOM direct IC-705 remote control. -->
+<!-- HF Digital Modes: phones and tablets, portrait and landscape. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />           <!-- receive audio: the IC-705 over USB, or the microphone (asked on first use) -->
-    <uses-permission android:name="android.permission.INTERNET" />               <!-- IC-705 WLAN, online update, and network state. -->
+    <uses-permission android:name="android.permission.INTERNET" />               <!-- later stages: PSK Reporter / WSPRnet spots, clock check, WiFi link to the IC-705 -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />   <!-- online? -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />            <!-- RadioService: keeps the radio link running in the background -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" /> <!-- (its type: the IC-705) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />  <!-- (and the receive audio) -->
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />          <!-- (the connected-device type needs one of these; also binds to WiFi) -->
-    <uses-permission android:name="android.permission.WAKE_LOCK" />                     <!-- keep the UDP link alive while the screen is off -->
-    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />             <!-- acquire a Wi-Fi lock for the radio session -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />            <!-- fallback floating PTT when accessibility is unavailable/restricted -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />            <!-- its notification -->

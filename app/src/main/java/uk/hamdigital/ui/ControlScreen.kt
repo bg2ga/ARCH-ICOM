@@ -373,7 +373,7 @@ fun ControlScreen(vm: MainViewModel) {
 
     if (exitAsk) AlertDialog(
         onDismissRequest = { exitAsk = false },
-        title = { uk.hamdigital.ui.Text("退出 ARCH-ICOM") },
+        title = { uk.hamdigital.ui.Text("退出 ARCH ICOM高级版") },
         text = { uk.hamdigital.ui.Text(if (gatewayConnection) "退出后会停止后台助手并释放网关远程会话，但不会向 IC-7300 发送软关机或电台退出指令，也不会清除已保存的地址和密码。确定退出吗？" else "退出后会停止后台助手并通知当前电台结束远程会话，但不会清除已保存的地址和密码。确定退出吗？") },
         confirmButton = { TextButton({ exitAsk = false; finishRemoteApp() }) { uk.hamdigital.ui.Text("退出", color = Pal.Red) } },
         dismissButton = { TextButton({ exitAsk = false }) { uk.hamdigital.ui.Text("取消") } },
@@ -412,7 +412,7 @@ fun ControlScreen(vm: MainViewModel) {
         )
     }
 
-    ModeFrame("ARCH-ICOM", { vm.back() }, showBack = false, titleBadge = model.displayName, actions = {
+    ModeFrame("ARCH ICOM高级版", { vm.back() }, showBack = false, titleBadge = model.displayName, actions = {
         if (!gatewayConnection) {
             val powerColor = if (connected) Pal.Green else Pal.Red
             ArchPressable(onClick = { if (connected) powerOffAsk = true else vm.show(Screen.Connect) }, modifier = Modifier.size(38.dp), contentAlignment = Alignment.Center) {
@@ -421,6 +421,7 @@ fun ControlScreen(vm: MainViewModel) {
                 }
             }
         }
+        ArchNavAction("功能") { vm.show(Screen.Functions) }
         ArchNavAction("设置") { vm.show(Screen.SettingsPage) }
         ArchPressable(onClick = { exitAsk = true }, modifier = Modifier.size(38.dp), contentAlignment = Alignment.Center) {
             Box(Modifier.size(38.dp).clip(CircleShape).background(Pal.Red.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
@@ -659,6 +660,40 @@ private fun StepPickerDialog(current: Int, onChoose: (Int) -> Unit, onDismiss: (
 }
 
 private fun stepLabel(hz: Int): String = STEP_OPTIONS.firstOrNull { it.first == hz }?.second ?: "$hz Hz"
+
+@Composable
+internal fun FrequencyEntryDialog(
+    vfo: Int,
+    currentHz: Long,
+    currentMode: String,
+    value: String,
+    selectedMode: MainModeChoice?,
+    error: String,
+    enabled: Boolean,
+    includeDigitalVoice: Boolean = true,
+    showModes: Boolean = true,
+    onKey: (String) -> Unit,
+    onMode: (MainModeChoice) -> Unit,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    FrequencyEntryDialog(
+        vfo = vfo,
+        currentHz = currentHz,
+        currentMode = currentMode,
+        model = RigModels.IC705,
+        modes = MAIN_MODES,
+        value = value,
+        selectedMode = selectedMode,
+        error = error,
+        enabled = enabled,
+        showModes = showModes,
+        onKey = onKey,
+        onMode = onMode,
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+    )
+}
 
 @Composable
 internal fun FrequencyEntryDialog(

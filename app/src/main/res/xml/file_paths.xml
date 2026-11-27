@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <files-path name="logbook" path="log.adi" />
+    <files-path name="sstv" path="sstv/" />
+    <files-path name="wefax" path="wefax/" />
+    <cache-path name="sstv_photo" path="sstv_photo.jpg" />
 </paths>

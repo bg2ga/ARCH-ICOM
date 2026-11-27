@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uk.hamdigital.core.Mode
 import uk.hamdigital.core.RadioProfile
 import uk.hamdigital.core.RadioProfiles
 import uk.hamdigital.core.Settings
@@ -17,6 +18,8 @@ import uk.hamdigital.core.Settings
 sealed interface Screen {
     data object Connect : Screen
     data object Control : Screen
+    data object Functions : Screen
+    data class ModePage(val mode: Mode) : Screen
     data object SettingsPage : Screen
     data object Guide : Screen
     data object Log : Screen
@@ -89,6 +92,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun back(): Boolean {
         when (screen.value) {
             Screen.Connect, Screen.Control -> return false
+            Screen.Functions -> screen.value = Screen.Control
+            is Screen.ModePage -> screen.value = Screen.Functions
             Screen.SettingsPage -> screen.value = if (uk.hamdigital.rig.Ic705.net) Screen.Control else Screen.Connect
             Screen.Guide, Screen.Log -> screen.value = Screen.SettingsPage
         }
