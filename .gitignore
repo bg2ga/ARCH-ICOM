@@ -21,7 +21,9 @@ dist/
 
 # Logs and editor backups
 *.log
+*.bak
 *.bak-*
+*.before
 *.before-*
 .DS_Store
 Thumbs.db

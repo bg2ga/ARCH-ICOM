@@ -27,8 +27,27 @@ class Ic705CodecTest {
         assertEquals(31, Ic705Codec.filterLimit("RTTY"))
     }
 
-    @Test fun repeaterOffsetUsesTenHertzUnits() {
-        assertEquals(5_000_000L, Ic705Codec.offsetValue(Ic705Codec.frequencyBcd(500_000L).toList()))
+    @Test fun repeaterOffsetReplyUsesHundredHertzBcdAndRestoresMegahertz() {
+        assertEquals(600_000L, Ic705Codec.offsetValue(listOf(0x00, 0x60, 0x00)))
+        assertEquals(7_600_000L, Ic705Codec.offsetValue(listOf(0x00, 0x60, 0x07)))
+        assertEquals(5_000_000L, Ic705Codec.offsetValue(listOf(0x00, 0x00, 0x05)))
+    }
+
+    @Test fun repeaterOffsetPayloadUsesTheMiddleThreeFrequencyBytes() {
+        assertArrayEquals(intArrayOf(0x00, 0x60, 0x00), Ic705Codec.repeaterOffsetBcd(600_000L))
+        assertArrayEquals(intArrayOf(0x00, 0x60, 0x07), Ic705Codec.repeaterOffsetBcd(7_600_000L))
+        assertArrayEquals(intArrayOf(0x00, 0x00, 0x05), Ic705Codec.repeaterOffsetBcd(5_000_000L))
+        assertEquals(600_000L, Ic705Codec.normalizedOffsetHz(600_049L))
+        assertEquals(9_999_900L, Ic705Codec.normalizedOffsetHz(20_000_000L))
+    }
+
+    @Test fun duplexOffUsesSimplexModeNotSplitOff() {
+        assertEquals(0x10, Ic705Codec.duplexMode(0))
+        assertEquals(0x10, Ic705Codec.duplexMode(0x10))
+        assertEquals(0x11, Ic705Codec.duplexMode(0x11))
+        assertEquals(0x12, Ic705Codec.duplexMode(0x12))
+        assertEquals(0x10, Ic705Codec.duplexState(0x00))
+        assertEquals(0x12, Ic705Codec.duplexState(0x12))
     }
 
     @Test fun frequencyBcdRoundTripsEveryScopeSpan() {

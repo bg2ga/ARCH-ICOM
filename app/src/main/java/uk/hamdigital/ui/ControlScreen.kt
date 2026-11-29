@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,6 +64,7 @@ import uk.hamdigital.rig.RigMode
 import uk.hamdigital.rig.RigState
 import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlin.math.sin
 
 internal data class SavedChannel(
@@ -361,7 +364,7 @@ fun ControlScreen(vm: MainViewModel) {
     if (duplexDialog) DuplexControlDialog(
         rig = rig,
         enabled = controlsEnabled,
-        onApply = { mode, offset -> Ic705.setSplit(mode); if (offset > 0) Ic705.setOffsetHz(offset) },
+        onApply = { mode, offset -> Ic705.setDuplex(mode, offset) },
         onDismiss = { duplexDialog = false },
     )
     if (atuDialog) AtuControlDialog(
@@ -546,9 +549,7 @@ fun ControlScreen(vm: MainViewModel) {
                     if (visibleChannels.isNotEmpty()) {
                         Spacer(Modifier.height(6.dp))
                         ChoiceGrid(visibleChannels.map { ch -> ControlChoice(ch.name) {
-                            Ic705.setFrequency(ch.hz)
-                            Ic705.setChannelMode(ch.modeCode, ch.data)
-                            Ic705.applyChannelConfiguration(ch.toneMode, ch.toneTenths, ch.tsqlTenths, ch.dtcsCode, ch.split, ch.offsetHz)
+                            Ic705.applyChannel(ch.hz, ch.modeCode, ch.data, ch.toneMode, ch.toneTenths, ch.tsqlTenths, ch.dtcsCode, ch.split, ch.offsetHz)
                         } }, enabled = controlsEnabled)
                     }
                     if (visibleChannels.size < channels.size) {
@@ -972,9 +973,9 @@ private fun AdvancedFunctionRow(rig: RigState, enabled: Boolean, model: RigModel
             Ic705.setTbw(if (rig.tbw in 0..1) rig.tbw + 1 else 0)
         }
         QuickCell(duplexLabel(rig), rig.split == 0x11 || rig.split == 0x12, enabled && supportsDup(rig, model), Modifier.weight(1f), onClick = {
-            val next = when (rig.split) { 0 -> 0x11; 0x11 -> 0x12; else -> 0 }
-            Ic705.setSplit(next)
-            if (next != 0 && rig.offsetHz <= 0) Ic705.setOffsetHz(defaultOffset(rig.freqHz))
+            val next = when (rig.split) { 0x11 -> 0x12; 0x12 -> 0x10; else -> 0x11 }
+            val offset = rig.offsetHz.takeIf { it > 0L } ?: defaultOffset(rig.freqHz)
+            Ic705.setDuplex(next, offset)
         }, onLongClick = onDuplex)
         QuickCell(if (rig.compressor == 1) "COMP ON" else "COMP", rig.compressor == 1, enabled && supportsComp(rig, model), Modifier.weight(1f)) {
             Ic705.setCompressor(rig.compressor != 1)
@@ -1112,29 +1113,40 @@ private fun toneChoiceLabel(tenths: Int): String = "%.1f".format(tenths / 10.0)
 
 @Composable
 private fun DuplexControlDialog(rig: RigState, enabled: Boolean, onApply: (Int, Long) -> Unit, onDismiss: () -> Unit) {
+    val initialOffset = if (rig.offsetHz > 0) rig.offsetHz else defaultOffset(rig.freqHz)
     var mode by remember(rig.split) { mutableIntStateOf(rig.split) }
-    var offset by remember(rig.offsetHz, rig.freqHz) { mutableLongStateOf(if (rig.offsetHz > 0) rig.offsetHz else defaultOffset(rig.freqHz)) }
+    var offset by remember(rig.offsetHz, rig.freqHz) { mutableLongStateOf(initialOffset) }
+    var offsetText by remember(rig.offsetHz, rig.freqHz) { mutableStateOf(formatOffsetMHz(initialOffset)) }
+    val manualOffset = parseOffsetMHz(offsetText)
+    val shownMode = Ic705Codec.duplexMode(mode)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { uk.hamdigital.ui.Text("DUP / 频差") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                uk.hamdigital.ui.Text("当前频差：" + formatHz(if (rig.offsetHz > 0) rig.offsetHz else offset), color = Pal.Muted, fontSize = 11.sp)
+                uk.hamdigital.ui.Text(
+                    "当前频差：" + if (shownMode == 0x10) "关闭" else formatHz(manualOffset ?: offset),
+                    color = Pal.Muted,
+                    fontSize = 11.sp,
+                )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf(0 to "OFF", 0x11 to "DUP-", 0x12 to "DUP+").forEach { (value, label) ->
+                    listOf(0x10 to "OFF", 0x11 to "DUP-", 0x12 to "DUP+").forEach { (value, label) ->
                         ArchPressable(onClick = { mode = value }, enabled = enabled, modifier = Modifier.weight(1f).height(38.dp), contentAlignment = Alignment.Center) {
-                            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(9.dp)).background(if (mode == value) Pal.IcomBlue else Pal.Surface2).border(1.dp, if (mode == value) Color.White.copy(alpha = 0.35f) else Pal.Border, RoundedCornerShape(9.dp)), contentAlignment = Alignment.Center) {
+                            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(9.dp)).background(if (shownMode == value) Pal.IcomBlue else Pal.Surface2).border(1.dp, if (shownMode == value) Color.White.copy(alpha = 0.35f) else Pal.Border, RoundedCornerShape(9.dp)), contentAlignment = Alignment.Center) {
                                 uk.hamdigital.ui.Text(label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 }
-                uk.hamdigital.ui.Text("选择频差", color = Pal.Text2, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                uk.hamdigital.ui.Text("快捷频差", color = Pal.Text2, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 listOf(600_000L, 1_600_000L, 5_000_000L, 7_600_000L).chunked(3).forEach { row ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         row.forEach { value ->
-                            ArchPressable(onClick = { offset = value }, enabled = enabled, modifier = Modifier.weight(1f).height(35.dp), contentAlignment = Alignment.Center) {
-                                Box(Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)).background(if (offset == value) Pal.IcomBlue else Pal.Surface2).border(1.dp, Pal.Border, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+                            ArchPressable(onClick = {
+                                offset = value
+                                offsetText = formatOffsetMHz(value)
+                            }, enabled = enabled, modifier = Modifier.weight(1f).height(35.dp), contentAlignment = Alignment.Center) {
+                                Box(Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)).background(if (offset == value && manualOffset == value) Pal.IcomBlue else Pal.Surface2).border(1.dp, Pal.Border, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
                                     uk.hamdigital.ui.Text(stepLabelLong(value), color = Color.White, fontSize = 9.sp)
                                 }
                             }
@@ -1142,11 +1154,53 @@ private fun DuplexControlDialog(rig: RigState, enabled: Boolean, onApply: (Int, 
                         repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
+                OutlinedTextField(
+                    value = offsetText,
+                    onValueChange = {
+                        offsetText = it
+                        parseOffsetMHz(it)?.let { value -> offset = value }
+                    },
+                    enabled = enabled,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    label = { uk.hamdigital.ui.Text("手动频差（MHz）") },
+                    supportingText = {
+                        uk.hamdigital.ui.Text(
+                            if (offsetText.isNotBlank() && manualOffset == null) "请输入大于 0 的 MHz 数值，例如 0.6、1.6、5、7.6"
+                            else "输入后可直接应用，预设值也可以继续修改",
+                            color = if (offsetText.isNotBlank() && manualOffset == null) Pal.Red else Pal.Muted,
+                            fontSize = 9.sp,
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         },
-        confirmButton = { TextButton({ onApply(mode, offset); onDismiss() }, enabled = enabled) { uk.hamdigital.ui.Text("应用") } },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val duplex = Ic705Codec.duplexMode(mode)
+                    onApply(duplex, manualOffset ?: offset)
+                    onDismiss()
+                },
+                enabled = enabled && (Ic705Codec.duplexMode(mode) == 0x10 || manualOffset != null),
+            ) { uk.hamdigital.ui.Text("应用") }
+        },
         dismissButton = { TextButton(onDismiss) { uk.hamdigital.ui.Text("取消") } },
     )
+}
+
+internal fun parseOffsetMHz(text: String): Long? {
+    val value = text.trim().replace(',', '.').toDoubleOrNull() ?: return null
+    if (!value.isFinite() || value <= 0.0 || value > 9.9999) return null
+    val hz = (value * 1_000_000.0).roundToLong()
+    val quantized = ((hz + 50L) / 100L) * 100L
+    return quantized.takeIf { it in 100L..9_999_900L }
+}
+
+internal fun formatOffsetMHz(hz: Long): String {
+    if (hz % 1_000_000L == 0L) return (hz / 1_000_000L).toString()
+    return String.format(java.util.Locale.ROOT, "%.6f", hz / 1_000_000.0).trimEnd('0').trimEnd('.')
 }
 
 private fun stepLabelLong(hz: Long): String = if (hz % 1_000_000L == 0L) "${hz / 1_000_000} MHz" else "${hz / 1000} KHz"

@@ -1,5 +1,11 @@
-﻿# Security Policy
+# Security Policy
 
-This repository must not contain Android signing keys, radio credentials, private keys, local SDK paths or APK/AAB artifacts.
+## Reporting a vulnerability
 
-Before remote transmission, enable the radio TX Time-out Timer. Test with a dummy load, minimum power and direct supervision.
+Please do not disclose security vulnerabilities in a public issue. Contact the repository owner through the contact method listed on the GitHub profile.
+
+## Repository hygiene
+
+This repository must not contain Android signing keystores or passwords, API tokens, private keys, user configuration, APKs/AABs, or local build properties.
+
+If a credential is committed, revoke or rotate it first, then remove it from Git history.

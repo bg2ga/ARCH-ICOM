@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class Updater {
     public interface StatusListener { void onStatus(String status); }
 
-    private static final String MANIFEST_URL = "https://hljrsa.cn:50113/releases/ota/arch705-basic-version.json";
+    private static final String MANIFEST_URL = "https://hljrsa.cn:50113/releases/ota/ic705-remote-version.json";
     private static final String ALLOWED_APK_PREFIX = "https://hljrsa.cn:50113/releases/apps/arch705-basic/";
     private static final String PREFS = "arch705_basic_updater";
     private static final String KEY_PENDING_APK = "pending_apk";
