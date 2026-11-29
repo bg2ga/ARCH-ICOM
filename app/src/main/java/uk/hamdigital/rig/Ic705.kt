@@ -162,9 +162,11 @@ object Ic705 {
     private data class PendingLevel(val expected: Int, val deadline: Long, val attempts: Int)
     private data class PendingFilter(val expected: Int, val deadline: Long, val attempts: Int)
     private data class PendingFrequency(val expected: Long, val deadline: Long, val attempts: Int, val targetVfo: Int)
+    private data class PendingDuplex(val mode: Int, val offsetHz: Long?, val deadline: Long)
     private val pendingLevels = ConcurrentHashMap<Int, PendingLevel>()
     @Volatile private var pendingFilter: PendingFilter? = null
     @Volatile private var pendingFrequency: PendingFrequency? = null
+    @Volatile private var pendingDuplex: PendingDuplex? = null
     private val netCivBuffer = ByteArrayOutputStream()
 
     /** Mode names by CI-V mode number (command 04 / 01). */
@@ -228,7 +230,8 @@ object Ic705 {
             repeat(2) { sendUsb(0x1C, 0x00, 0x00) }
             try { Thread.sleep(60) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
         }
-        running = false; pendingLevels.clear(); pendingFilter = null; pendingFrequency = null; vfoQueries.clear()
+        running = false; pendingLevels.clear(); pendingFilter = null; pendingFrequency = null; pendingDuplex = null
+        duplexQueryGeneration.incrementAndGet(); vfoQueries.clear()
         try { port?.close() } catch (e: Exception) { }
         port = null
         set { RigState(link = RigState.Link.NONE, message = why) }
@@ -333,15 +336,18 @@ object Ic705 {
             0x11 -> if (d.isNotEmpty()) set { it.copy(att = if (d[0] == 0x20) 20 else 0) }
             0x14 -> if (d.size >= 2) {
                 val actual = bcd2Msb(d, 1)
-                when (d[0]) {
-                    0x02 -> set { it.copy(rfGain = actual) }
-                    0x03 -> set { it.copy(sql = actual) }
-                    0x06 -> set { it.copy(nrLevel = actual) }
-                    0x0A -> set { it.copy(power = actual) }
-                    0x0E -> set { it.copy(compressorLevel = actual) }
-                    0x15 -> set { it.copy(monitorGain = actual) }
+                val pending = pendingLevels[d[0]]
+                if (pending == null || System.currentTimeMillis() > pending.deadline || pending.expected == actual) {
+                    when (d[0]) {
+                        0x02 -> set { it.copy(rfGain = actual) }
+                        0x03 -> set { it.copy(sql = actual) }
+                        0x06 -> set { it.copy(nrLevel = actual) }
+                        0x0A -> set { it.copy(power = actual) }
+                        0x0E -> set { it.copy(compressorLevel = actual) }
+                        0x15 -> set { it.copy(monitorGain = actual) }
+                    }
+                    if (pending?.expected == actual) pendingLevels.remove(d[0], pending)
                 }
-                pendingLevels[d[0]]?.let { pending -> if (pending.expected == actual) pendingLevels.remove(d[0], pending) }
             }
             0x15 -> if (d.size >= 2) when (d[0]) {
                 0x02 -> set { it.copy(sMeter = bcd2Msb(d, 1)) }
@@ -352,8 +358,20 @@ object Ic705 {
                 0x15 -> { val raw = bcd2Msb(d, 1); android.util.Log.d("Ic705Meter", "Vd bytes=${d.drop(1)} raw=$raw"); set { it.copy(vdMeter = raw) } }
                 0x16 -> { val raw = bcd2Msb(d, 1); android.util.Log.d("Ic705Meter", "Id bytes=${d.drop(1)} raw=$raw"); set { it.copy(idMeter = raw) } }
             }
-            0x0D -> if (d.size >= 3) set { it.copy(offsetHz = Ic705Codec.offsetValue(d)) }
-            0x0F -> if (d.isNotEmpty()) set { it.copy(split = d[0]) }
+            0x0C -> if (d.size >= 3) {
+                val hz = Ic705Codec.normalizedOffsetHz(Ic705Codec.offsetValue(d))
+                val pending = pendingDuplex
+                if (pending == null || System.currentTimeMillis() > pending.deadline || pending.offsetHz == hz) {
+                    set { it.copy(offsetHz = hz) }
+                }
+            }
+            0x0F -> if (d.isNotEmpty()) {
+                val mode = Ic705Codec.duplexState(d[0])
+                val pending = pendingDuplex
+                if (pending == null || System.currentTimeMillis() > pending.deadline || pending.mode == mode) {
+                    set { it.copy(split = mode) }
+                }
+            }
             0x1B -> if (d.isNotEmpty()) when (d[0]) {
                 0x00 -> if (d.size >= 3) set { it.copy(toneTenths = toneTenths(d)) }
                 0x01 -> if (d.size >= 3) set { it.copy(tsqlTenths = toneTenths(d)) }
@@ -506,6 +524,10 @@ object Ic705 {
     private val atuStartExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "atu-start").apply { isDaemon = true }
     }
+    private val duplexQueryExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "civ-duplex-read").apply { isDaemon = true }
+    }
+    private val duplexQueryGeneration = java.util.concurrent.atomic.AtomicLong(0L)
     @Volatile private var atuWatchdog: Timer? = null
     @Volatile private var atuToken = -1L
     @Volatile private var atuPowerBefore = -1
@@ -526,8 +548,8 @@ object Ic705 {
         if (on) {
             if (port != null) disconnect("Using WiFi")     // (one link at a time)
             baselineRf = -1; baselineSql = -1; baselinePower = -1; baselineFilter = -1; baselineWlanAfSql = -1
-            pendingLevels.clear(); pendingFilter = null; pendingFrequency = null
-            vfoQueries.clear()
+            pendingLevels.clear(); pendingFilter = null; pendingFrequency = null; pendingDuplex = null
+            duplexQueryGeneration.incrementAndGet(); vfoQueries.clear()
             controlSeenMs = 0L
             net = true
             beginSessionRead()
@@ -560,8 +582,8 @@ object Ic705 {
                 }
             } }, 100, 100) }
         } else if (port == null) {
-            pendingLevels.clear(); pendingFilter = null; pendingFrequency = null
-            vfoQueries.clear()
+            pendingLevels.clear(); pendingFilter = null; pendingFrequency = null; pendingDuplex = null
+            duplexQueryGeneration.incrementAndGet(); vfoQueries.clear()
             vfoEpoch.incrementAndGet()
             set { RigState(link = RigState.Link.NONE, message = why) }
         }
@@ -873,7 +895,7 @@ object Ic705 {
         send(0x16, 0x02); send(0x16, 0x12); send(0x16, 0x22); send(0x16, 0x40); send(0x16, 0x41)
         send(0x16, 0x44); send(0x16, 0x45); send(0x16, 0x48); send(0x16, 0x58); send(0x16, 0x5D)
         if (model.value.hasIpPlus) send(0x16, 0x65)
-        send(0x0F); send(0x0D); send(0x1B, 0x00); send(0x1B, 0x01); send(0x1B, 0x02)
+        send(0x0F); send(0x0C); send(0x1B, 0x00); send(0x1B, 0x01); send(0x1B, 0x02)
         send(0x27, 0x15); send(0x27, 0x1A)
         askLevels(); askDsp()
     }
@@ -1115,10 +1137,55 @@ object Ic705 {
         atuToken = -1L
     }
     fun setTbw(value: Int) { val v = value.coerceIn(0, 2); set { it.copy(tbw = v) }; sendRepeated(0x16, 0x58, v); send(0x16, 0x58) }
-    fun setSplit(mode: Int) { val v = mode.coerceIn(0, 0x36); set { it.copy(split = v) }; sendRepeated(0x0F, v); send(0x0F) }
+    fun setSplit(mode: Int) {
+        val v = if (mode == 0x01) 0x01 else 0x00
+        pendingDuplex = PendingDuplex(Ic705Codec.duplexState(v), null, System.currentTimeMillis() + 1_500L)
+        duplexQueryGeneration.incrementAndGet()
+        set { it.copy(split = v) }
+        sendRepeated(0x0F, v)
+    }
+
+    fun setDuplex(mode: Int, offsetHz: Long) {
+        val v = Ic705Codec.duplexMode(mode)
+        val offset = offsetHz.takeIf { it > 0L }?.let(Ic705Codec::normalizedOffsetHz)
+        if (offset != null) setOffsetHz(offset)
+        set { it.copy(split = v) }
+        pendingDuplex = PendingDuplex(v, offset, System.currentTimeMillis() + 6_000L)
+        sendRepeated(0x0F, v)
+        val generation = duplexQueryGeneration.incrementAndGet()
+        val epoch = sessionEpoch.get()
+        duplexQueryExecutor.execute {
+            try {
+                Thread.sleep(350L)
+                if (generation != duplexQueryGeneration.get() || epoch != sessionEpoch.get() || !net) return@execute
+                if (offset != null) send(0x0C)
+                send(0x0F)
+                Thread.sleep(900L)
+                if (generation != duplexQueryGeneration.get() || epoch != sessionEpoch.get() || !net) return@execute
+                if (offset != null) send(0x0C)
+                send(0x0F)
+                Thread.sleep(3_600L)
+                if (generation != duplexQueryGeneration.get() || epoch != sessionEpoch.get() || !net) return@execute
+                pendingDuplex = PendingDuplex(v, offset, Long.MAX_VALUE)
+                if (offset != null) send(0x0C)
+                send(0x0F)
+                Thread.sleep(1_600L)
+                if (generation != duplexQueryGeneration.get() || epoch != sessionEpoch.get() || !net) return@execute
+                pendingDuplex = null
+                if (offset != null) send(0x0C)
+                send(0x0F)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+    }
+
     fun setOffsetHz(hz: Long) {
-        val b = frequencyBcd((hz.coerceAtLeast(0L) / 10L)).copyOfRange(0, 3)
-        set { it.copy(offsetHz = hz.coerceAtLeast(0L)) }; sendRepeated(0x0D, b[0], b[1], b[2]); send(0x0D)
+        val value = Ic705Codec.normalizedOffsetHz(hz)
+        val b = Ic705Codec.repeaterOffsetBcd(value)
+        pendingDuplex = PendingDuplex(Ic705Codec.duplexState(state.value.split), value, System.currentTimeMillis() + 1_500L)
+        set { it.copy(offsetHz = value) }
+        sendRepeated(0x0D, b[0], b[1], b[2])
     }
     fun setToneMode(mode: Int) { val v = mode.coerceIn(0, 9); set { it.copy(toneMode = v) }; sendRepeated(0x16, 0x5D, v); send(0x16, 0x5D) }
     fun setToneFrequency(tenths: Int, txInvert: Boolean = false, rxInvert: Boolean = false) {
@@ -1134,10 +1201,16 @@ object Ic705 {
         set { it.copy(dtcsCode = code.coerceIn(0, 9999)) }; sendRepeated(0x1B, 0x02, t[0], t[1], t[2]); send(0x1B, 0x02)
     }
 
+    fun applyChannel(hz: Long, mode: Int, data: Boolean, toneMode: Int, toneTenths: Int, tsqlTenths: Int, dtcsCode: Int, split: Int, offsetHz: Long): Boolean {
+        if (!setFrequency(hz)) return false
+        setChannelMode(mode, data)
+        applyChannelConfiguration(toneMode, toneTenths, tsqlTenths, dtcsCode, split, offsetHz)
+        return true
+    }
+
     /** Restore the saveable repeater/tone state after a channel is selected. */
     fun applyChannelConfiguration(toneMode: Int, toneTenths: Int, tsqlTenths: Int, dtcsCode: Int, split: Int, offsetHz: Long) {
-        if (offsetHz > 0) setOffsetHz(offsetHz)
-        send(0x0F, split.coerceIn(0, 0x36))
+        if (split == 0x01) setSplit(0x01) else setDuplex(split, offsetHz)
         if (toneTenths > 0) setToneFrequency(toneTenths)
         if (tsqlTenths > 0) setTsqlFrequency(tsqlTenths)
         if (dtcsCode > 0) setDtcsCode(dtcsCode)
