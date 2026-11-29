@@ -1,13 +1,11 @@
-﻿# Corresponding source
+# 源码说明
 
-- Branch: `main`
-- Application: ARCH-ICOM
-- Version: 1.2.0
-- versionCode: 12
-- Package: `cn.arch.arch705.basic`
-- Official source tar SHA-256: `b597df7f92ebf68ce02a630fbe1a62432bd1004f08e400d24dce30673fc8ba57`
-- Official source tree SHA-256: `aa87b318739701c40f03678666027d40142baf1b599d4b3e5351f24eb2eb636b`
-- Published APK SHA-256: `04c4236c4326b9279d1d37f14ddb3496c7ce4ff4cab5681a9a2f53f1a7640ecb`
-- License: GNU GPL v3.0
+- 正式源码包：`ARCH-ICOM-source-1.2.3.tar.gz`
+- 压缩包 SHA-256：`77601b6727078f8ac742254a76144c0062152bcfac5443399cd61cb1fda94472`
+- 发布清单源码树 SHA-256：`929bb4a1d9341664d636d869b3724d8e0e34f4f0a1c8445382918c528a8d54f1`
+- 应用版本：`1.2.3` / versionCode `15`
+- Application ID：`cn.arch.arch705.basic`
 
-This branch is based on the official release source archive. Repository-only documentation was updated for clarity; signing infrastructure and generated APK/AAB files are excluded.
+GitHub 分支在正式源码包基础上增加了 README、构建说明、安全说明和统一 `.gitignore`，因此 GitHub 自动生成的分支归档哈希会与原始源码包哈希不同。
+
+本仓库不包含 APK、AAB、正式签名证书、签名密码、API Token 或用户配置。

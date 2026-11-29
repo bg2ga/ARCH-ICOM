@@ -51,21 +51,4 @@ class IcomSessionRecoveryTest {
         assertEquals(0x3456, ((packet[0x13].toInt() and 0xFF) shl 8 or (packet[0x14].toInt() and 0xFF)))
         assertEquals(0x00, packet[0x15].toInt())
     }
-    @Test fun staleCivPttOffPacketContainsIcomUnkeyFrame() {
-        val stream = IcomStreamCheckpoint(
-            localId = 0x11223344,
-            remoteId = 0x55667788,
-            localPort = 50002,
-            remotePort = 50002,
-            trackedSeq = 0x2345,
-            innerSeq = 0x3456,
-            civAddress = 0xA4,
-        )
-        val packet = IcomSessionRecovery.civPttOffPacket(stream)
-        assertEquals(0x11223344, IComPacketTypes.ControlPacket.getSentId(packet))
-        assertEquals(0x55667788, IComPacketTypes.ControlPacket.getRcvdId(packet))
-        assertEquals(0x2345, IComPacketTypes.ControlPacket.getSeq(packet).toInt())
-        val civ = packet.copyOfRange(0x15, packet.size)
-        assertEquals(listOf(0xFE, 0xFE, 0xA4, 0xE0, 0x1C, 0x00, 0x00, 0xFD), civ.map { it.toInt() and 0xFF })
-    }
 }

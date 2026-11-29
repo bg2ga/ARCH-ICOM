@@ -1,4 +1,4 @@
-# ARCH-ICOM 1.2.0
+# ARCH-ICOM 1.2.3
 
 小体积纯远程控制版，支持 IC-705、IC-7300MK2、IC-9700 直连和 IC-7300 RS-BA1 Server 网关。
 
@@ -6,18 +6,26 @@
 
 - Git 分支：`main`
 - Application ID：`cn.arch.arch705.basic`
-- 当前版本：`1.2.0 / versionCode 12`
-- APK SHA-256：`04c4236c4326b9279d1d37f14ddb3496c7ce4ff4cab5681a9a2f53f1a7640ecb`
-- 发布清单记录的原始源码树 SHA-256：`aa87b318739701c40f03678666027d40142baf1b599d4b3e5351f24eb2eb636b`
-- 说明：GitHub 分支在正式源码包基础上附带了发布说明、许可证说明和 `.gitignore`，因此 GitHub 自动生成的分支归档哈希会与上方原始源码树指纹不同。
+- 当前版本：`1.2.3 / versionCode 15`
+- APK SHA-256：`dc24becd6014720e35322d3fc48baaf910b10ce09824b9a5b9f4ef429e62f14f`
+- 正式源码包 SHA-256：`77601b6727078f8ac742254a76144c0062152bcfac5443399cd61cb1fda94472`
+- 发布清单源码树 SHA-256：`929bb4a1d9341664d636d869b3724d8e0e34f4f0a1c8445382918c528a8d54f1`
+
+## 本版更新
+
+- 修复 DUP 无法关闭：改用标准 CI-V `0x0F 0x10` 单工命令。
+- 修复手动频差 BCD 编码与 `0x0C` 回读。
+- DUP 写入期间过滤延迟旧回包，并执行多次回读确认。
+- DUP 关闭后保留已设置频差，频道恢复和再次开启 DUP 均可复用。
+- 频差输入限制为 100 Hz 至 9.9999 MHz，并量化到 100 Hz。
 
 ## 构建
 
-``ash
+```bash
 ./gradlew clean testDebugUnitTest lintDebug assembleRelease
-`
+```
 
-正式签名材料不包含在仓库中。
+正式签名材料不包含在仓库中。详细说明见 `BUILD-INSTRUCTIONS.md` 和 `docs/RELEASE-1.2.3.md`。
 
 ## 许可
 

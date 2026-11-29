@@ -25,7 +25,24 @@ internal object Ic705Codec {
         }
     }
 
-    fun offsetValue(data: List<Int>, at: Int = 0): Long = frequencyValue(data, at) * 10L
+    fun normalizedOffsetHz(hz: Long): Long {
+        val bounded = hz.coerceIn(0L, 9_999_900L)
+        return ((bounded + 50L) / 100L) * 100L
+    }
+
+    fun repeaterOffsetBcd(hz: Long): IntArray = frequencyBcd(normalizedOffsetHz(hz)).copyOfRange(1, 4)
+
+    fun offsetValue(data: List<Int>, at: Int = 0): Long {
+        if (data.size < at + 3) return 0L
+        return frequencyValue(listOf(0) + data.subList(at, at + 3))
+    }
+
+    fun duplexMode(mode: Int): Int = when (mode) {
+        0x11, 0x12, 0x13 -> mode
+        else -> 0x10
+    }
+
+    fun duplexState(reply: Int): Int = if (reply == 0x00) 0x10 else reply
 
     fun frequencyValue(data: List<Int>, at: Int = 0): Long {
         var hz = 0L

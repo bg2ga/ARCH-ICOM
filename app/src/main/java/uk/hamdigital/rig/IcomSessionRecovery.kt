@@ -15,7 +15,6 @@ internal data class IcomStreamCheckpoint(
     val remotePort: Int = 0,
     val trackedSeq: Short = 0,
     val innerSeq: Short = 0,
-    val civAddress: Int = 0,
 )
 
 internal data class IcomSessionCheckpoint(
@@ -29,7 +28,6 @@ internal data class IcomSessionCheckpoint(
     val nextTrackedSeq: Short,
     val nextInnerSeq: Short,
     val lastSeenAtMs: Long,
-    val pttWasActive: Boolean,
     val civ: IcomStreamCheckpoint?,
     val audio: IcomStreamCheckpoint?,
 )
@@ -47,14 +45,12 @@ internal object IcomSessionRecovery {
     private const val FIELD_TRACKED_SEQ = "tracked_seq"
     private const val FIELD_INNER_SEQ = "inner_seq"
     private const val FIELD_LAST_SEEN = "saved_at"
-    private const val FIELD_PTT_ACTIVE = "ptt_active"
     private const val FIELD_CIV_LOCAL_ID = "civ_local_id"
     private const val FIELD_CIV_REMOTE_ID = "civ_remote_id"
     private const val FIELD_CIV_LOCAL_PORT = "civ_local_port"
     private const val FIELD_CIV_REMOTE_PORT = "civ_remote_port"
     private const val FIELD_CIV_TRACKED_SEQ = "civ_tracked_seq"
     private const val FIELD_CIV_INNER_SEQ = "civ_inner_seq"
-    private const val FIELD_CIV_ADDRESS = "civ_address"
     private const val FIELD_AUDIO_LOCAL_ID = "audio_local_id"
     private const val FIELD_AUDIO_REMOTE_ID = "audio_remote_id"
     private const val FIELD_AUDIO_LOCAL_PORT = "audio_local_port"
@@ -97,21 +93,6 @@ internal object IcomSessionRecovery {
             0x00,
         )
 
-    internal fun civPttOffPacket(stream: IcomStreamCheckpoint): ByteArray {
-        val address = stream.civAddress.takeIf { it in 1..255 } ?: Ic705.civAddress
-        val civ = byteArrayOf(
-            0xFE.toByte(), 0xFE.toByte(), address.toByte(), 0xE0.toByte(),
-            0x1C, 0x00, 0x00, 0xFD.toByte(),
-        )
-        return IComPacketTypes.CivPacket.setCivData(
-            stream.trackedSeq,
-            stream.localId,
-            stream.remoteId,
-            stream.innerSeq,
-            civ,
-        )
-    }
-
     @Synchronized
     fun record(
         context: Context,
@@ -124,7 +105,6 @@ internal object IcomSessionRecovery {
         rigToken: Int,
         trackedSeq: Short,
         innerSeq: Short,
-        pttActive: Boolean,
         civ: IcomStreamCheckpoint?,
         audio: IcomStreamCheckpoint?,
     ) {
@@ -146,7 +126,6 @@ internal object IcomSessionRecovery {
             .putInt(field(key, FIELD_TRACKED_SEQ), trackedSeq.toInt())
             .putInt(field(key, FIELD_INNER_SEQ), innerSeq.toInt())
             .putLong(field(key, FIELD_LAST_SEEN), now)
-            .putBoolean(field(key, FIELD_PTT_ACTIVE), pttActive)
         putCiv(editor, key, civ)
         putAudio(editor, key, audio)
         editor.commit()
@@ -165,7 +144,6 @@ internal object IcomSessionRecovery {
         rigToken: Int,
         trackedSeq: Short,
         innerSeq: Short,
-        pttActive: Boolean,
         civ: IcomStreamCheckpoint?,
         audio: IcomStreamCheckpoint?,
     ) {
@@ -183,7 +161,6 @@ internal object IcomSessionRecovery {
             .putInt(field(key, FIELD_TRACKED_SEQ), trackedSeq.toInt())
             .putInt(field(key, FIELD_INNER_SEQ), innerSeq.toInt())
             .putLong(field(key, FIELD_LAST_SEEN), now)
-            .putBoolean(field(key, FIELD_PTT_ACTIVE), pttActive)
         putCiv(editor, key, civ)
         putAudio(editor, key, audio)
         editor.commit()
@@ -243,11 +220,6 @@ internal object IcomSessionRecovery {
             )
             if (sendPackets(address, saved.localPort, port, controlPackets, network)) sentAny = true
             saved.civ?.takeIf { it.localId != 0 && it.remoteId != 0 }?.let { civ ->
-                if (saved.pttWasActive) {
-                    val pttOff = civPttOffPacket(civ)
-                    val pttOffPackets = listOf(pttOff, pttOff, pttOff)
-                    if (sendPackets(address, civ.localPort, civ.remotePort, pttOffPackets, network)) sentAny = true
-                }
                 val civPackets = listOf(
                     civClosePacket(civ),
                     civClosePacket(civ),
@@ -348,7 +320,6 @@ internal object IcomSessionRecovery {
             nextTrackedSeq = p.getInt(field(key, FIELD_TRACKED_SEQ), 0).toShort(),
             nextInnerSeq = p.getInt(field(key, FIELD_INNER_SEQ), 0).toShort(),
             lastSeenAtMs = p.getLong(field(key, FIELD_LAST_SEEN), 0L),
-            pttWasActive = p.getBoolean(field(key, FIELD_PTT_ACTIVE), false),
             civ = loadCiv(p, key),
             audio = loadAudio(p, key),
         )
@@ -362,7 +333,6 @@ internal object IcomSessionRecovery {
             .putInt(field(key, FIELD_CIV_REMOTE_PORT), civ.remotePort)
             .putInt(field(key, FIELD_CIV_TRACKED_SEQ), civ.trackedSeq.toInt())
             .putInt(field(key, FIELD_CIV_INNER_SEQ), civ.innerSeq.toInt())
-            .putInt(field(key, FIELD_CIV_ADDRESS), civ.civAddress)
     }
 
     private fun putAudio(editor: android.content.SharedPreferences.Editor, key: String, audio: IcomStreamCheckpoint?) {
@@ -384,7 +354,6 @@ internal object IcomSessionRecovery {
             remotePort = p.getInt(field(key, FIELD_CIV_REMOTE_PORT), 0).coerceIn(0, 65535),
             trackedSeq = p.getInt(field(key, FIELD_CIV_TRACKED_SEQ), 0).toShort(),
             innerSeq = p.getInt(field(key, FIELD_CIV_INNER_SEQ), 0).toShort(),
-            civAddress = p.getInt(field(key, FIELD_CIV_ADDRESS), 0),
         )
     }
 
@@ -403,9 +372,9 @@ internal object IcomSessionRecovery {
     private fun removeFields(editor: android.content.SharedPreferences.Editor, key: String) {
         for (name in listOf(
             FIELD_HOST, FIELD_PORT, FIELD_LOCAL_ID, FIELD_REMOTE_ID, FIELD_LOCAL_PORT,
-            FIELD_LOCAL_TOKEN, FIELD_RIG_TOKEN, FIELD_TRACKED_SEQ, FIELD_INNER_SEQ, FIELD_LAST_SEEN, FIELD_PTT_ACTIVE,
+            FIELD_LOCAL_TOKEN, FIELD_RIG_TOKEN, FIELD_TRACKED_SEQ, FIELD_INNER_SEQ, FIELD_LAST_SEEN,
             FIELD_CIV_LOCAL_ID, FIELD_CIV_REMOTE_ID, FIELD_CIV_LOCAL_PORT, FIELD_CIV_REMOTE_PORT,
-            FIELD_CIV_TRACKED_SEQ, FIELD_CIV_INNER_SEQ, FIELD_CIV_ADDRESS,
+            FIELD_CIV_TRACKED_SEQ, FIELD_CIV_INNER_SEQ,
             FIELD_AUDIO_LOCAL_ID, FIELD_AUDIO_REMOTE_ID, FIELD_AUDIO_LOCAL_PORT, FIELD_AUDIO_REMOTE_PORT,
         )) editor.remove(field(key, name))
     }
