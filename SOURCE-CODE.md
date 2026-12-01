@@ -1,10 +1,8 @@
 # 源码说明
 
-- 应用版本：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-Advanced-3.0.15-release-source; Branch=advanced; Title=ARCH ICOM高级版 3.0.15; AppId=cn.arch.ic705remote; Version=3.0.15; Code=56; SourceHash=6ed83d1922ed73a53567b3393d1ce6b363eafb921930b2343594753f456e355a; SourceName=ARCH-705-source-3.0.15.tar.gz; Notes=D:\CODEX\IC-705\release\ARCH-ICOM-Advanced-3.0.15\notes.md; Doc=RELEASE-3.0.15.md}.Version) / versionCode $(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-Advanced-3.0.15-release-source; Branch=advanced; Title=ARCH ICOM高级版 3.0.15; AppId=cn.arch.ic705remote; Version=3.0.15; Code=56; SourceHash=6ed83d1922ed73a53567b3393d1ce6b363eafb921930b2343594753f456e355a; SourceName=ARCH-705-source-3.0.15.tar.gz; Notes=D:\CODEX\IC-705\release\ARCH-ICOM-Advanced-3.0.15\notes.md; Doc=RELEASE-3.0.15.md}.Code)
-- Application ID：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-Advanced-3.0.15-release-source; Branch=advanced; Title=ARCH ICOM高级版 3.0.15; AppId=cn.arch.ic705remote; Version=3.0.15; Code=56; SourceHash=6ed83d1922ed73a53567b3393d1ce6b363eafb921930b2343594753f456e355a; SourceName=ARCH-705-source-3.0.15.tar.gz; Notes=D:\CODEX\IC-705\release\ARCH-ICOM-Advanced-3.0.15\notes.md; Doc=RELEASE-3.0.15.md}.AppId)
-- 正式源码包：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-Advanced-3.0.15-release-source; Branch=advanced; Title=ARCH ICOM高级版 3.0.15; AppId=cn.arch.ic705remote; Version=3.0.15; Code=56; SourceHash=6ed83d1922ed73a53567b3393d1ce6b363eafb921930b2343594753f456e355a; SourceName=ARCH-705-source-3.0.15.tar.gz; Notes=D:\CODEX\IC-705\release\ARCH-ICOM-Advanced-3.0.15\notes.md; Doc=RELEASE-3.0.15.md}.SourceName)
-- 源码包 SHA-256：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-Advanced-3.0.15-release-source; Branch=advanced; Title=ARCH ICOM高级版 3.0.15; AppId=cn.arch.ic705remote; Version=3.0.15; Code=56; SourceHash=6ed83d1922ed73a53567b3393d1ce6b363eafb921930b2343594753f456e355a; SourceName=ARCH-705-source-3.0.15.tar.gz; Notes=D:\CODEX\IC-705\release\ARCH-ICOM-Advanced-3.0.15\notes.md; Doc=RELEASE-3.0.15.md}.SourceHash)
+- 应用：ARCH ICOM高级版 3.0.16
+- 版本：3.0.16 / versionCode 57
+- Application ID：cn.arch.ic705remote
+- 源码包 SHA-256：79636ac575d0437bed113556cb2315005786208ce828d9ca7373d2b0adc36062
 
-正式源码包缺少 pp/build.gradle.kts 时，GitHub 版本已从同次发布构建工作区补回并验证版本号。GitHub 分支还增加了 README、构建说明、安全说明和统一 .gitignore。
-
-本仓库不包含 APK、AAB、正式签名证书、签名密码、API Token 或用户配置。
+GitHub 分支保留 Gradle Wrapper。正式源码包缺少构建文件时，已从同次构建工作区补回。仓库不包含 APK、AAB、签名密钥、密码或用户配置。

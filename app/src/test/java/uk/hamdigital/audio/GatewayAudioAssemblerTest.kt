@@ -37,12 +37,12 @@ class GatewayAudioAssemblerTest {
         assertEquals(48_000, frame.sampleRate)
     }
 
-    @Test fun dropsIncompleteOrSequenceGappedFragments() {
+    @Test fun completesFrameDespiteSequenceGapFromMobileReorder() {
         val assembler = GatewayAudioAssembler()
         assertNull(assembler.accept(20, ByteArray(1_364)))
-        assertNull(assembler.accept(22, ByteArray(556)))
-        assertNull(assembler.accept(23, ByteArray(1_364)))
-        requireNotNull(assembler.accept(24, ByteArray(556)))
+        val frame = assembler.accept(22, ByteArray(556))
+        requireNotNull(frame)
+        assertEquals(1_920, frame.pcm.size)
     }
 
     @Test fun joinsTwoChannelThreeFragmentFrame() {
