@@ -242,7 +242,7 @@ public class IcomAudioUdp extends AudioUdp {
                 next = new byte[rxLastLen]; rxLost++;            // too long: its time in silence
                 rxAsked.remove(rxNext);
             }
-            if (onStreamEvents != null) onStreamEvents.OnReceivedAudioData(next);
+            if (onStreamEvents != null) onStreamEvents.OnReceivedAudioData(rxNext, next);
             rxNext = (rxNext + 1) & 0xFFFF;                      // the next one is due: shift the waiting ones down
             java.util.TreeMap<Integer, byte[]> moved = new java.util.TreeMap<>();
             for (java.util.Map.Entry<Integer, byte[]> e : rxHeld.entrySet()) moved.put(e.getKey() - 1, e.getValue());
@@ -251,7 +251,9 @@ public class IcomAudioUdp extends AudioUdp {
     }
 
     private void rxFlush() {                                     // (under the lock) play all that is held, in order
-        for (byte[] a : rxHeld.values()) if (onStreamEvents != null) onStreamEvents.OnReceivedAudioData(a);
+        for (java.util.Map.Entry<Integer, byte[]> e : rxHeld.entrySet()) {
+            if (onStreamEvents != null) onStreamEvents.OnReceivedAudioData((rxNext + e.getKey()) & 0xFFFF, e.getValue());
+        }
         rxHeld.clear(); rxAsked.clear();
     }
 }

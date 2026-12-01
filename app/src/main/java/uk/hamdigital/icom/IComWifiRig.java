@@ -68,10 +68,10 @@ public class IComWifiRig extends WifiRig{
             }
 
             @Override
-            public void OnReceivedAudioData(byte[] audioData) {
+            public void OnReceivedAudioData(int sequence, byte[] audioData) {
                 if (isPttOn) return; // never feed the phone speaker back into the operator while TX is active
                 if (onDataEvents!=null){
-                    onDataEvents.onReceivedWaveData(audioData);
+                    onDataEvents.onReceivedWaveData(sequence, audioData);
                 }
                 if (audioTrack!=null){
                     audioTrack.write(audioData, 0, audioData.length, AudioTrack.WRITE_NON_BLOCKING);
