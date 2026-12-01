@@ -67,7 +67,7 @@ class HamDigitalApp : Application() {
                         lastReceive = receiving
                         lastReceiveLedAt = now
                         uk.hamdigital.hytera.HyteraPdc760Integration.noteNetworkReceive(
-                            this@HamDigitalApp, receiving, if (receiving) "IC-705" else "",
+                            this@HamDigitalApp, receiving, if (receiving) uk.hamdigital.rig.Ic705.model.value.displayName else "",
                         )
                     }
                 } else if (lastReceive) {

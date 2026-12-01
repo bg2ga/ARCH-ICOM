@@ -129,7 +129,9 @@ public class ControlUdp extends IcomUdpBase {
             }
         }
         if (onStreamEvents != null) {//触发认证事件
-            onStreamEvents.OnLoginResponse(IComPacketTypes.LoginResponsePacket.authIsOK(data));
+            onStreamEvents.OnLoginResponse(
+                    IComPacketTypes.LoginResponsePacket.authIsOK(data),
+                    IComPacketTypes.LoginResponsePacket.errorNum(data));
         }
     }
 

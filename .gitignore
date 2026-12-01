@@ -1,4 +1,3 @@
-# Build output and local configuration
 .gradle/
 **/build/
 **/.cxx/
@@ -10,16 +9,12 @@ local.properties
 keystore.properties
 captures/
 dist/
-
-# Signing material and release packages
 *.jks
 *.keystore
 *.p12
 *.pfx
 *.apk
 *.aab
-
-# Logs and editor backups
 *.log
 *.bak
 *.bak-*

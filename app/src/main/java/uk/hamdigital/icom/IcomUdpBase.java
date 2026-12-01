@@ -54,7 +54,7 @@ public class IcomUdpBase {
 
         void OnUdpSendIOException(IcomUdpStyle style, IOException e);
 
-        void OnLoginResponse(boolean authIsOK);
+        void OnLoginResponse(boolean authIsOK, int errorCode);
         default void OnTransportReady() {}
         default void OnTransportRejected(String reason) {}
         //void OnWatchDogAlert(IcomUdpStyle style,boolean isAlerted);

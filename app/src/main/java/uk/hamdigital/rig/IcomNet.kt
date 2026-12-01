@@ -22,6 +22,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import uk.hamdigital.audio.AudioIn
@@ -66,11 +67,11 @@ internal fun transientBackgroundNetworkError(background: Boolean, message: Strin
         lower.contains("ehostunreach") || lower.contains("no route to host")
 }
 
-internal fun chooseNetworkRoute(local: Boolean, onVpn: Boolean, hasWifi: Boolean, hasDefault: Boolean, tryAlternate: Boolean): NetworkRoutePreference =
+internal fun chooseNetworkRoute(onVpn: Boolean, hasWifi: Boolean, hasDefault: Boolean, tryAlternate: Boolean): NetworkRoutePreference =
     when {
-        !hasDefault -> NetworkRoutePreference.WIFI
-        !local || onVpn -> NetworkRoutePreference.DEFAULT
-        tryAlternate && hasWifi -> NetworkRoutePreference.DEFAULT
+        onVpn && hasDefault -> NetworkRoutePreference.DEFAULT
+        hasWifi && !tryAlternate -> NetworkRoutePreference.WIFI
+        hasDefault -> NetworkRoutePreference.DEFAULT
         hasWifi -> NetworkRoutePreference.WIFI
         else -> NetworkRoutePreference.DEFAULT
     }
@@ -112,17 +113,22 @@ object IcomNet {
     @Volatile private var nextTryMs = 0L              // when the next attempt may start
     private var watchdog: Timer? = null               // checks the link every 2 s
     private var cm: ConnectivityManager? = null
-    private var callbackOn = false                    // WiFi callback registered
+    @Volatile private var callbackOn = false                    // WiFi callback registered
     private val lifecycleLock = Any()
     private val pttLock = Any()
     @Volatile private var closing = true
     @Volatile private var activeLocal = false
     @Volatile private var activeRouteUsesWifi = false
     @Volatile private var activeNetwork: Network? = null
+    @Volatile private var mobileNetwork: Network? = null
+    @Volatile private var wifiPreferenceUntilMs = 0L
+    @Volatile private var authRetryNotBeforeMs = 0L
+    private val networkCallbackLock = Any()
+    private val networkCallbacks = ArrayList<ConnectivityManager.NetworkCallback>()
     private val dnsExecutor = java.util.concurrent.ThreadPoolExecutor(
-        0, 2, 30L, TimeUnit.SECONDS, java.util.concurrent.SynchronousQueue(),
+        0, 4, 30L, TimeUnit.SECONDS, java.util.concurrent.SynchronousQueue(),
         { runnable -> Thread(runnable, "icom-dns").apply { isDaemon = true } },
-        java.util.concurrent.ThreadPoolExecutor.DiscardPolicy(),
+        java.util.concurrent.ThreadPoolExecutor.AbortPolicy(),
     )
     @Volatile private var pttRequested = false
     @Volatile private var pttRequestedAtMs = 0L
@@ -178,10 +184,12 @@ object IcomNet {
         authSucceededMs = 0L
         latencyMs.value = -1L
         civQueryNs = 0L
-        val gateway = modelId == uk.hamdigital.core.RigModels.IC7300.id
+        val gateway = uk.hamdigital.core.RigModels.requiresGateway(modelId)
         val effective = effectiveIcomPorts(modelId, port, civPort, audioPort)
         target = Target(ip.trim(), effective.control, user, password, effective.serial, effective.audio, generation, gateway)
         retries = 0; nextTryMs = 0; retryPaused = false
+        wifiPreferenceUntilMs = System.currentTimeMillis() + 10_000L
+        authRetryNotBeforeMs = 0L
         uk.hamdigital.RadioService.linkTargetChanged(true)
         watchWifi(ctx.applicationContext)
         Thread({ open() }, "icom-open").start()
@@ -277,39 +285,126 @@ object IcomNet {
     }
 
     private fun watchWifi(app: Context) {             // follow the phone's WiFi network - and keep it
-        if (callbackOn) return; callbackOn = true
-        val c = app.getSystemService(ConnectivityManager::class.java) ?: return; cm = c
+        val c = app.getSystemService(ConnectivityManager::class.java) ?: return
+        synchronized(networkCallbackLock) {
+            if (callbackOn) return
+            cm = c
+            if (!registerNetworkCallbacks(c)) {
+                status.value = "网络状态监听注册失败，将继续定时重试"
+                return
+            }
+            callbackOn = true
+        }
+    }
+
+    private fun registerNetworkCallbacks(c: ConnectivityManager): Boolean {
+        return try {
+            registerNetworkCallbacksUnsafe(c)
+            true
+        } catch (error: Exception) {
+            Log.w(TAG, "network callback registration failed", error)
+            networkCallbacks.forEach { runCatching { c.unregisterNetworkCallback(it) } }
+            networkCallbacks.clear()
+            callbackOn = false
+            false
+        }
+    }
+
+    private fun registerNetworkCallbacksUnsafe(c: ConnectivityManager) {
         // Requested, not just watched (0.17.1): a WiFi network with no internet (a radio's own access point, or a home
         // router whose internet is down) is "unwanted" to Android once nothing asks for it, and it drops it for mobile
         // data - found on the phone's log (CMD_UNWANTED_NETWORK), taking the radio link with it every few minutes. A
         // request for WiFi without the internet capability says this app needs that network, internet or not.
         val req = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
-        c.requestNetwork(req, object : ConnectivityManager.NetworkCallback() {
+        val wifiCallback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 wifi = network
-                if (target != null && rig == null) { retries = 0; nextTryMs = 0 }
+                wifiPreferenceUntilMs = 0L
+                kickOpenForNetwork(resetBackoff = true)
             }
             override fun onLost(network: Network) {
                 if (wifi == network) wifi = null
-                if (activeNetwork == network) close("当前网络断开，恢复后自动重连", expectedGeneration = target?.generation)
+                if (activeNetwork == network) {
+                    close("当前网络断开，恢复后自动重连", expectedGeneration = target?.generation)
+                    scheduleRetry()
+                }
             }
-        })
-        val vpnRequest = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_VPN).build()
-        c.requestNetwork(vpnRequest, object : ConnectivityManager.NetworkCallback() {
+        }
+        c.requestNetwork(req, wifiCallback)
+        networkCallbacks += wifiCallback
+        val mobileRequest = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR).build()
+        val mobileCallback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                if (target != null && !activeLocal) close("VPN 已连接，正在切换加密网络", expectedGeneration = target?.generation)
+                mobileNetwork = network
+                if (wifi == null) kickOpenForNetwork(resetBackoff = true)
             }
             override fun onLost(network: Network) {
-                if (activeNetwork == network) close("VPN 已断开，恢复后自动重连", expectedGeneration = target?.generation)
+                if (mobileNetwork == network) mobileNetwork = null
+                if (activeNetwork == network) {
+                    close("4G 网络断开，恢复后自动重连", expectedGeneration = target?.generation)
+                    scheduleRetry()
+                }
             }
-        })
+        }
+        c.requestNetwork(mobileRequest, mobileCallback)
+        networkCallbacks += mobileCallback
+        val vpnRequest = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_VPN).build()
+        val vpnCallback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (target != null && !activeLocal) close("VPN 已连接，正在切换加密网络", expectedGeneration = target?.generation)
+                kickOpenForNetwork(resetBackoff = true)
+            }
+            override fun onLost(network: Network) {
+                if (activeNetwork == network) {
+                    close("VPN 已断开，恢复后自动重连", expectedGeneration = target?.generation)
+                    scheduleRetry()
+                }
+            }
+        }
+        c.requestNetwork(vpnRequest, vpnCallback)
+        networkCallbacks += vpnCallback
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val defaultCallback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    kickOpenForNetwork(resetBackoff = wifi == null && mobileNetwork == null)
+                }
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                        kickOpenForNetwork(resetBackoff = wifi == null && mobileNetwork == null)
+                    }
+                }
+                override fun onLost(network: Network) {
+                    if (activeNetwork == network) {
+                        close("默认网络断开，恢复后自动重连", expectedGeneration = target?.generation)
+                        scheduleRetry()
+                    }
+                }
+            }
+            c.registerDefaultNetworkCallback(defaultCallback)
+            networkCallbacks += defaultCallback
+        }
+    }
+
+    private fun kickOpenForNetwork(resetBackoff: Boolean) {
+        if (target == null || rig != null || loggedIn) return
+        if (System.currentTimeMillis() < authRetryNotBeforeMs) return
+        if (resetBackoff) retries = 0
+        nextTryMs = 0
+        retryPaused = false
+        Thread({ open() }, "icom-network-open").start()
     }
 
     private fun open() {                              // one connection attempt
         val t = target ?: return
         if (retryPaused) return
         if (connectionGeneration.get() != t.generation) return
+        if (System.currentTimeMillis() < authRetryNotBeforeMs) return
+        if (cm?.activeNetwork == null && wifi == null && mobileNetwork == null) {
+            status.value = if (activeLocal) "等待对讲机 Wi-Fi、VPN 或可用网络" else "等待对讲机网络就绪"
+            scheduleRetry()
+            return
+        }
         val previousOpening = openingGeneration.getAndSet(t.generation)
         if (previousOpening == t.generation) return
         try {
@@ -342,11 +437,24 @@ object IcomNet {
         val wifiNetwork = wifi ?: defaultNetwork?.takeIf {
             cm?.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         }
-        val alternate = defaultNetwork != null && wifiNetwork != null && defaultNetwork != wifiNetwork
-        val preference = chooseNetworkRoute(local, onVpn, wifiNetwork != null, defaultNetwork != null, retries % 2 == 1 && alternate)
-        val w = if (preference == NetworkRoutePreference.WIFI) wifiNetwork ?: defaultNetwork else defaultNetwork ?: wifiNetwork
+        val mobile = mobileNetwork
+        val hasDefault = defaultNetwork != null || mobile != null
+        val alternate = wifiNetwork != null && (mobile != null || defaultNetwork != wifiNetwork)
+        val tryAlternate = retries % 2 == 1 && alternate
+        if (wifiNetwork == null && System.currentTimeMillis() < wifiPreferenceUntilMs) {
+            status.value = "正在优先等待 Wi-Fi 网络就绪…"
+            scheduleRetry(fast = true)
+            return
+        }
+        val preference = chooseNetworkRoute(onVpn, wifiNetwork != null, hasDefault, tryAlternate)
+        val w = when {
+            preference == NetworkRoutePreference.WIFI -> wifiNetwork ?: defaultNetwork ?: mobile
+            onVpn -> defaultNetwork
+            else -> mobile ?: defaultNetwork ?: wifiNetwork
+        }
         if (w == null) {
-            status.value = if (local) "等待手机 Wi-Fi、VPN 或可用网络" else "等待手机网络"
+            status.value = if (local) "等待对讲机 Wi-Fi、VPN 或可用网络" else "等待对讲机网络就绪"
+            scheduleRetry()
             return
         }
         activeNetwork = w
@@ -354,10 +462,15 @@ object IcomNet {
         val previousReleased = appContext?.let {
             IcomSessionRecovery.releasePrevious(it, t.ip, resolved.endpoint, t.port, w)
         } == true
+        val route = when (w) {
+            wifiNetwork -> "Wi-Fi"
+            mobile -> "4G"
+            else -> "默认网络"
+        }
         status.value = when {
-            previousReleased -> "正在释放上次异常会话并连接 ${t.ip}…"
-            retries == 0 -> "正在直连 ${t.ip}…"
-            else -> "正在直连 ${t.ip}（第 ${retries + 1} 次）…"
+            previousReleased -> "正在释放上次异常会话并通过 $route 连接 ${t.ip}…"
+            retries == 0 -> "正在通过 $route 直连 ${t.ip}…"
+            else -> "正在通过 $route 直连 ${t.ip}（第 ${retries + 1} 次）…"
         }
         if (uk.hamdigital.BuildConfig.DEBUG) Log.d(TAG, "open ${t.ip}:${t.port} try ${retries + 1}")
         val r = IComWifiRig(resolved.endpoint, t.port, t.user, t.password, t.civPort, t.audioPort, w, t.gatewayMode)
@@ -434,9 +547,13 @@ object IcomNet {
                 Ic705.netConnected(false, msg)
                 closeGatewayReceiver(r)
                 rig = null
-                if (msg.contains("认证未通过")) {
-                    retryPaused = true
-                    nextTryMs = Long.MAX_VALUE
+                if (msg.contains("认证未通过") || msg.contains("拒绝用户名或密码")) {
+                    retryPaused = false
+                    retries = 0
+                    authRetryNotBeforeMs = System.currentTimeMillis() + 120_000L
+                    nextTryMs = authRetryNotBeforeMs
+                    wifiPreferenceUntilMs = 0L
+                    status.value = msg + "；APP 会在 2 分钟后自动重试"
                 } else if (msg.contains("拒绝传输会话") || msg.contains("0x50")) {
                     scheduleRetry(fast = true)
                 } else {
@@ -503,7 +620,7 @@ object IcomNet {
             it.setCivAddress(address)
         }
         saveSessionCheckpoint(t, r)
-        retries = 0; retryPaused = false; civSeen = false; startedMs = System.currentTimeMillis(); lastCivMs = System.currentTimeMillis()
+        retries = 0; retryPaused = false; authRetryNotBeforeMs = 0L; civSeen = false; startedMs = System.currentTimeMillis(); lastCivMs = System.currentTimeMillis()
         backgroundTransportErrorMs = 0L
         synchronized(pttLock) { if (r === rig && target != null) closing = false }
         Ic705.netConnected(true)
@@ -671,7 +788,10 @@ object IcomNet {
         }
     }
 
+    @Synchronized
     private fun scheduleRetry(fast: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (nextTryMs > now) return
         retries++
         val delay = if (fast) {
             1_000L
@@ -679,7 +799,7 @@ object IcomNet {
             val exponent = minOf(retries - 1, 4)
             minOf(5_000L * (1L shl exponent), 60_000L)
         }
-        nextTryMs = System.currentTimeMillis() + delay
+        nextTryMs = now + delay
     }
 
     private fun check() {                             // the watchdog (every 2 s)
@@ -902,7 +1022,7 @@ object IcomNet {
 
     fun powerOff() {
         if (target?.gatewayMode == true) {
-            status.value = "IC-7300 网关模式不支持远程软关机"
+            status.value = "${Ic705.model.value.displayName} 网关模式不支持远程软关机"
             return
         }
         uk.hamdigital.core.PttLock.lock()

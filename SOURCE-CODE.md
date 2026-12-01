@@ -1,11 +1,10 @@
 # 源码说明
 
-- 正式源码包：`ARCH-ICOM-Hytera-source-1.0.6-HYTERA.tar.gz`
-- 压缩包 SHA-256：`496b52f2182f839165fe6a6ef65286aa56f147f627534473bd18e62f7264af7e`
-- 发布清单源码树 SHA-256：`fc3c20c6708fce222ae59ce164256f6ee9f74f6dc58c0f8a7dc142741eaddb4c`
-- 应用版本：`1.0.6-HYTERA` / versionCode `7`
-- Application ID：`cn.arch.icom.hytera`
+- 应用版本：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-Hytera-1.0.9-release-source\android-icom-advanced-pdc760; Branch=hytera; Title=ARCH-ICOM 海能达版 1.0.9-HYTERA; AppId=cn.arch.icom.hytera; Version=1.0.9-HYTERA; Code=10; SourceHash=6d6ea289a8a85cdee681e916bbec616f3d0f5faa99523e348d86de1c29034e85; SourceName=arch-icom-hytera-1.0.9.tar.gz; Notes=D:\CODEX\IC-705\android-icom-advanced-pdc760\release-notes-1.0.9-HYTERA.md; Doc=RELEASE-1.0.9-HYTERA.md}.Version) / versionCode $(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-Hytera-1.0.9-release-source\android-icom-advanced-pdc760; Branch=hytera; Title=ARCH-ICOM 海能达版 1.0.9-HYTERA; AppId=cn.arch.icom.hytera; Version=1.0.9-HYTERA; Code=10; SourceHash=6d6ea289a8a85cdee681e916bbec616f3d0f5faa99523e348d86de1c29034e85; SourceName=arch-icom-hytera-1.0.9.tar.gz; Notes=D:\CODEX\IC-705\android-icom-advanced-pdc760\release-notes-1.0.9-HYTERA.md; Doc=RELEASE-1.0.9-HYTERA.md}.Code)
+- Application ID：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-Hytera-1.0.9-release-source\android-icom-advanced-pdc760; Branch=hytera; Title=ARCH-ICOM 海能达版 1.0.9-HYTERA; AppId=cn.arch.icom.hytera; Version=1.0.9-HYTERA; Code=10; SourceHash=6d6ea289a8a85cdee681e916bbec616f3d0f5faa99523e348d86de1c29034e85; SourceName=arch-icom-hytera-1.0.9.tar.gz; Notes=D:\CODEX\IC-705\android-icom-advanced-pdc760\release-notes-1.0.9-HYTERA.md; Doc=RELEASE-1.0.9-HYTERA.md}.AppId)
+- 正式源码包：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-Hytera-1.0.9-release-source\android-icom-advanced-pdc760; Branch=hytera; Title=ARCH-ICOM 海能达版 1.0.9-HYTERA; AppId=cn.arch.icom.hytera; Version=1.0.9-HYTERA; Code=10; SourceHash=6d6ea289a8a85cdee681e916bbec616f3d0f5faa99523e348d86de1c29034e85; SourceName=arch-icom-hytera-1.0.9.tar.gz; Notes=D:\CODEX\IC-705\android-icom-advanced-pdc760\release-notes-1.0.9-HYTERA.md; Doc=RELEASE-1.0.9-HYTERA.md}.SourceName)
+- 源码包 SHA-256：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-Hytera-1.0.9-release-source\android-icom-advanced-pdc760; Branch=hytera; Title=ARCH-ICOM 海能达版 1.0.9-HYTERA; AppId=cn.arch.icom.hytera; Version=1.0.9-HYTERA; Code=10; SourceHash=6d6ea289a8a85cdee681e916bbec616f3d0f5faa99523e348d86de1c29034e85; SourceName=arch-icom-hytera-1.0.9.tar.gz; Notes=D:\CODEX\IC-705\android-icom-advanced-pdc760\release-notes-1.0.9-HYTERA.md; Doc=RELEASE-1.0.9-HYTERA.md}.SourceHash)
 
-GitHub 分支在正式源码包基础上增加了 README、构建说明、安全说明和统一 `.gitignore`，因此 GitHub 自动生成的分支归档哈希会与原始源码包哈希不同。
+GitHub 分支在源码包基础上增加了 README、构建说明、安全说明和统一 .gitignore，因此分支归档哈希会与原始压缩包不同。
 
 本仓库不包含 APK、AAB、正式签名证书、签名密码、API Token 或用户配置。

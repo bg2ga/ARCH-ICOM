@@ -100,11 +100,14 @@ public class IComWifiRig extends WifiRig{
             }
 
             @Override
-            public void OnLoginResponse(boolean authIsOK) {
+            public void OnLoginResponse(boolean authIsOK, int errorCode) {
                 if (authIsOK){
                     if (onStatus != null) onStatus.onStatus("认证成功，正在建立传输通道…", false);
                 }else {
-                    if (onStatus != null) onStatus.onStatus("认证未通过：用户名或密码错误", false);
+                    String detail = errorCode == -2
+                            ? "用户名、密码或认证参数无效（错误码 -2）"
+                            : "错误码 " + errorCode;
+                    if (onStatus != null) onStatus.onStatus("认证未通过：" + detail, false);
                     close();
                 }
             }

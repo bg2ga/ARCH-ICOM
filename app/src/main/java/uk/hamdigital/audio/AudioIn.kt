@@ -67,13 +67,13 @@ object AudioIn {
                 netSink = sink; netBlock = ShortArray(block); netFill = 0; netPos = 0.0; netStep = 48000.0 / sampleRate
                 netLast = 0
             }
-            sourceName = "IC-705 (WiFi)"; rate = sampleRate; owner = who; running = true; wifi = true
+            sourceName = "${uk.hamdigital.rig.Ic705.model.value.displayName} (WiFi)"; rate = sampleRate; owner = who; running = true; wifi = true
             return null                               // (ready for the audio whenever the link is up: a link that is down, or reconnecting, is shown live by RxStatus - 0.9.0: it used to be a fixed error, so a page opened during a reconnect stayed "No audio")
         }
         wifi = false                                  // (a recording on the phone)
         if (!allowed(ctx)) return "未允许麦克风权限，请在系统设置中授权 ARCH-ICOM海能达"
         val usb = if (choice == AudioChoice.MIC) null else usbInput(ctx) // the radio's sound card?
-        if (choice == AudioChoice.USB && usb == null) return "未发现 IC-705 USB 音频，请连接 USB 线或在设置中选择 WiFi"
+        if (choice == AudioChoice.USB && usb == null) return "未发现 ${uk.hamdigital.rig.Ic705.model.value.displayName} USB 音频，请连接 USB 线或在设置中选择网络音频"
         val am = ctx.getSystemService(AudioManager::class.java) // does the phone offer an unprocessed source?
         val src = if (am?.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true") MediaRecorder.AudioSource.UNPROCESSED
                   else MediaRecorder.AudioSource.VOICE_RECOGNITION

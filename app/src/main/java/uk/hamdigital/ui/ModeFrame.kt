@@ -101,7 +101,7 @@ fun ModeFrame(
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) { actions() }
         }
-        Column(Modifier.fillMaxSize().padding(horizontal = 4.dp).padding(top = 1.dp), content = content)
+        Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 4.dp).padding(top = 1.dp), content = content)
     }
 }
 
