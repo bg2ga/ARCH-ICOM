@@ -71,6 +71,7 @@ internal fun busyTransmitting(): Boolean = Ic705.cwSending.value || uk.hamdigita
 fun RigBar(m: Mode, autoTune: Boolean = true, afterPttLock: @Composable RowScope.() -> Unit = {}) {
     val ctx = LocalContext.current
     val rig by Ic705.state.collectAsStateWithLifecycle() // the radio
+    val model by Ic705.model.collectAsStateWithLifecycle() // actual model in the header
     val pttLocked by PttLock.locked.collectAsStateWithLifecycle()
     val on = rig.link == RigState.Link.CONNECTED      // talking to it
     var picked by rememberSaveable(m) { mutableStateOf(m.dialsKHz.firstOrNull { it.first == "20" }?.first ?: m.dialsKHz.first().first) } // band chosen by hand (no radio)
@@ -111,7 +112,7 @@ fun RigBar(m: Mode, autoTune: Boolean = true, afterPttLock: @Composable RowScope
         } else {
             val khz = m.dialsKHz.first { it.first == picked }.second // tune by hand
             uk.hamdigital.ui.Text("调谐 %s MHz %s".format(if (khz % 1.0 != 0.0) "%.4f".format(khz / 1000.0) else "%.3f".format(khz / 1000.0), m.rigMode(khz).label), color = Pal.Text, fontSize = 15.sp, modifier = Modifier.weight(1f, false))
-            uk.hamdigital.ui.Text("  ${rig.message.ifEmpty { "${Ic705.model.value.displayName} 未连接" }}", color = Pal.Muted, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
+            uk.hamdigital.ui.Text("  ${rig.message.ifEmpty { "${model.displayName} 未连接" }}", color = Pal.Muted, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
             if (rig.link == RigState.Link.NONE && Ic705.findDevice(ctx) != null) TextButton({ Ic705.connect(ctx) }) { uk.hamdigital.ui.Text("连接") } // plugged in but not open
         }
     }

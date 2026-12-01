@@ -50,7 +50,7 @@ public class IcomUdpBase {
 
         void OnReceivedCivData(byte[] data);
 
-        void OnReceivedAudioData(byte[] audioData);
+        void OnReceivedAudioData(int sequence, byte[] audioData);
 
         void OnUdpSendIOException(IcomUdpStyle style, IOException e);
 
