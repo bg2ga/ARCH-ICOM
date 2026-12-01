@@ -21,7 +21,10 @@ import kotlin.math.min
 fun AppSurface(content: @Composable () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val base = LocalDensity.current
-        val scale = if (maxWidth < 360.dp) {
+        // PDC760 reports 600x1024 at 320 dpi (300 dp wide). Its hardware screen is the
+        // normal full-screen target, not a floating window, so scaling the whole UI makes
+        // the control page render in a small upper strip. Keep Hytera devices at 1:1.
+        val scale = if (!uk.hamdigital.ExternalPttBroadcasts.isHyteraPlatform() && maxWidth < 360.dp) {
             min(maxWidth.value / 360f, maxHeight.value / 720f).coerceIn(0.65f, 1f)
         } else 1f
         CompositionLocalProvider(

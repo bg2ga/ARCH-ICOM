@@ -30,22 +30,31 @@ internal fun gatewayAudioFormat(frameBytes: Int): GatewayAudioFormat? = when (fr
 }
 
 /**
- * Reassembles the gateway's Icom audio packets by transport sequence and payload size.
+ * Reassembles the gateway's Icom audio packets by payload size, with the transport sequence used only
+ * to distinguish an ambiguous two-fragment 48 kHz frame from the start of the next frame.
  *
- * The previous implementation used a 12 ms inter-packet timer to decide where a frame ended.
- * That failed when several 20 ms frames arrived in a burst (common after WiFi/VPN jitter or a
- * short receiver reorder): a new 1364-byte first fragment could arrive before the previous
- * frame was flushed, causing the whole group to be discarded. Sequence-aware assembly removes
- * that timing dependency and emits each complete 20 ms frame immediately.
+ * The strict sequence implementation introduced in 3.0.15 dropped an entire frame whenever one UDP
+ * fragment was lost, reordered or retransmitted on a mobile network. Size-driven completion is more
+ * tolerant: a complete 1364 + 556 pair, or 1364 + 1364 + 1112 group, is emitted even if the sequence
+ * jumped. Back-to-back frames still work because a new first fragment starts a fresh assembly when
+ * the previous tail is missing.
  */
-internal class GatewayAudioAssembler {
+private const val GATEWAY_FRAGMENT_GAP_NS = 40_000_000L
+
+internal class GatewayAudioAssembler(
+    private val fragmentGapNs: Long = GATEWAY_FRAGMENT_GAP_NS,
+) {
     private val pending = ByteArrayOutputStream(3_840)
     private var lastSeq = -1
+    private var lastFragmentNs = 0L
     private val fragmentSizes = ArrayList<Int>(3)
 
     @Synchronized
     fun accept(sequence: Int, fragment: ByteArray): GatewayAudioFrame? {
-        if (fragment.isEmpty()) return null
+        if (fragment.isEmpty()) return flushIfDue(System.nanoTime())
+        val now = System.nanoTime()
+        val ready = flushIfDue(now)
+
         if (fragment.size in GATEWAY_FRAME_BYTES) {
             reset()
             return frameFor(fragment, 1)
@@ -55,47 +64,71 @@ internal class GatewayAudioAssembler {
             fragment.size != GATEWAY_FRAGMENT_2CH_TAIL_BYTES
         ) {
             reset()
-            return null
+            return ready
         }
 
         if (pending.size() == 0) {
-            if (fragment.size != GATEWAY_FRAGMENT_BYTES) return null
-            lastSeq = sequence
-            pending.write(fragment)
-            fragmentSizes += fragment.size
-            return null
+            if (fragment.size == GATEWAY_FRAGMENT_BYTES) begin(sequence, fragment, now)
+            return ready
         }
 
-        if (nextSequence(lastSeq) != sequence) {
-            reset()
-            if (fragment.size != GATEWAY_FRAGMENT_BYTES) return null
-            lastSeq = sequence
-            pending.write(fragment)
-            fragmentSizes += fragment.size
-            return null
+        val completed = when {
+            fragmentSizes == listOf(GATEWAY_FRAGMENT_BYTES) &&
+                fragment.size == GATEWAY_FRAGMENT_TAIL_BYTES -> {
+                append(sequence, fragment, now)
+                takeReady(1_920)
+            }
+            fragmentSizes == listOf(GATEWAY_FRAGMENT_BYTES, GATEWAY_FRAGMENT_BYTES) &&
+                fragment.size == GATEWAY_FRAGMENT_2CH_TAIL_BYTES -> {
+                append(sequence, fragment, now)
+                takeReady(3_840)
+            }
+            fragmentSizes == listOf(GATEWAY_FRAGMENT_BYTES) &&
+                fragment.size == GATEWAY_FRAGMENT_BYTES &&
+                nextSequence(lastSeq) == sequence -> {
+                append(sequence, fragment, now)
+                null
+            }
+            fragment.size == GATEWAY_FRAGMENT_BYTES -> {
+                reset()
+                begin(sequence, fragment, now)
+                null
+            }
+            else -> {
+                reset()
+                null
+            }
         }
+        return ready ?: completed
+    }
 
-        pending.write(fragment)
-        fragmentSizes += fragment.size
-        lastSeq = sequence
-        val frame = when {
-            fragmentSizes == listOf(GATEWAY_FRAGMENT_BYTES, GATEWAY_FRAGMENT_TAIL_BYTES) -> takeReady(1_920)
-            fragmentSizes == listOf(
-                GATEWAY_FRAGMENT_BYTES,
-                GATEWAY_FRAGMENT_BYTES,
-                GATEWAY_FRAGMENT_2CH_TAIL_BYTES,
-            ) -> takeReady(3_840)
-            fragmentSizes == listOf(GATEWAY_FRAGMENT_BYTES, GATEWAY_FRAGMENT_BYTES) -> null
-            else -> null.also { reset() }
-        }
-        return frame
+    @Synchronized
+    fun flushIfDue(nowNs: Long): GatewayAudioFrame? {
+        if (pending.size() == 0 || nowNs - lastFragmentNs < fragmentGapNs) return null
+        reset()
+        return null
     }
 
     @Synchronized
     fun reset() {
         pending.reset()
         lastSeq = -1
+        lastFragmentNs = 0L
         fragmentSizes.clear()
+    }
+
+    private fun begin(sequence: Int, fragment: ByteArray, nowNs: Long) {
+        lastSeq = sequence
+        lastFragmentNs = nowNs
+        pending.write(fragment)
+        fragmentSizes += fragment.size
+    }
+
+    private fun append(sequence: Int, fragment: ByteArray, nowNs: Long) {
+        lastSeq = sequence
+        lastFragmentNs = nowNs
+        pending.write(fragment)
+        fragmentSizes += fragment.size
     }
 
     private fun takeReady(expectedBytes: Int): GatewayAudioFrame? {

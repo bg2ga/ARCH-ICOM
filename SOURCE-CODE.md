@@ -1,9 +1,8 @@
 # 源码说明
 
-- 应用：ARCH-ICOM 海能达版
-- 版本：`1.0.11-HYTERA` / versionCode `12`
-- Application ID：`cn.arch.icom.hytera`
-- 正式源码包：`ARCH-ICOM-Hytera-source-1.0.11-HYTERA.tar.gz`
-- SHA-256：`ef3bbb0f6517bbac501253f59b0eed255808bdd30281360c4653b54a685eff4a`
+- 应用：ARCH-ICOM 海能达版 1.0.13-HYTERA
+- 版本：1.0.13-HYTERA / versionCode 14
+- Application ID：cn.arch.icom.hytera
+- 源码包 SHA-256：fc000b08adea86f9455ee859977f0c5f35ac39961d2f45b797145bdd843c2725
 
-正式源码包未包含 Gradle Wrapper 启动脚本，GitHub 分支保留同项目已有 Wrapper。仓库不包含 APK、AAB、签名密钥、密码或用户配置。
+GitHub 分支保留 Gradle Wrapper。正式源码包缺少构建文件时，已从同次构建工作区补回。仓库不包含 APK、AAB、签名密钥、密码或用户配置。

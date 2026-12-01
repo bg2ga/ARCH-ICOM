@@ -1,30 +1,28 @@
-# ARCH-ICOM 海能达版 1.0.11-HYTERA
+# ARCH-ICOM 海能达版 1.0.13-HYTERA
 
-面向海能达 PDC760（Android 7.1.2 / API 25）的定制 ICOM 远程控制客户端，包含实体 PTT、顶屏、旋钮、灯控和后台音频支持。
+ARCH ICOM 远程控制客户端。本版针对移动网络的 UDP 音频分片、乱序和重传逻辑进行了修复。
 
 ## 发布信息
 
 - Git 分支：`hytera`
 - Application ID：`cn.arch.icom.hytera`
-- 当前版本：`1.0.11-HYTERA / versionCode 12`
-- 正式源码包：`ARCH-ICOM-Hytera-source-1.0.11-HYTERA.tar.gz`
-- 正式源码包 SHA-256：`ef3bbb0f6517bbac501253f59b0eed255808bdd30281360c4653b54a685eff4a`
-- APK SHA-256：`ad3f6dc3dbea7227ea46b7e4718b5c677c9024d6fa45deb46b68446e7fd92994`
+- 当前版本：`1.0.13-HYTERA / versionCode 14`
+- 正式源码包 SHA-256：`fc000b08adea86f9455ee859977f0c5f35ac39961d2f45b797145bdd843c2725`
+- APK SHA-256：`2fdfcbc2d151c960347f8c52fcecad7d76fd13e1db0f35736ecedf7d0fbc3453`
 
 ## 本版更新
 
-- 修复 PDC760 冷启动后首次登录困难、需要等待较长时间的问题。
-- 移除强制等待 Wi-Fi 最多 10 秒的逻辑；网络不可用时立即回退默认网络或 4G。
-- 本地电台优先 Wi-Fi，远程连接使用系统默认网络，VPN 使用 VPN 网络。
-- 修正默认网络分支错误优先选择 4G、忽略当前默认网络的问题。
+- 修复移动网络下网关 48 kHz 音频因单个 UDP 分片序号跳变而整帧丢失。
+- 网关音频优先按载荷结构完成帧组装，序列号只辅助区分相邻分片和下一帧。
+- 直接音频接收缓冲从约 100 ms 提高到约 200 ms。
+- 缺失分片请求每 80 ms 重发一次，提高 4G/5G 抖动和丢包下的恢复概率。
+- 海能达版同时修复 PDC760 控制页只显示上半屏的问题。
 
 ## 构建
 
-```bash
-./gradlew clean testDebugUnitTest lintDebug assembleRelease
-```
+`./gradlew clean testDebugUnitTest lintDebug assembleRelease`
 
-正式签名材料不包含在仓库中。详细说明见 `BUILD-INSTRUCTIONS.md` 和 `docs/RELEASE-1.0.11-HYTERA.md`。
+正式签名材料不包含在仓库中。详细说明见 `BUILD-INSTRUCTIONS.md` 和 `docs/RELEASE-1.0.13-HYTERA.md`。
 
 ## 许可
 
