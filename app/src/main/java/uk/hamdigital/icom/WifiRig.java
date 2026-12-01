@@ -18,7 +18,7 @@ public abstract class WifiRig {
     public interface OnDataEvents {
         void onReceivedCivData(byte[] data);
 
-        void onReceivedWaveData(byte[] data);
+        void onReceivedWaveData(int sequence, byte[] data);
     }
 
     public ControlUdp controlUdp;

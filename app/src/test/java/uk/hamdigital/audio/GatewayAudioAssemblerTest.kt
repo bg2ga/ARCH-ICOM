@@ -7,8 +7,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GatewayAudioAssemblerTest {
-    @Test fun joinsFragmentsWithNineMillisecondJitter() {
-        val frame = assemblePair(9_000_000L)
+    @Test fun joinsContiguousFragments() {
+        val frame = assemblePair(100, 101)
         requireNotNull(frame)
         assertEquals(1_920, frame.pcm.size)
         assertEquals(48_000, frame.sampleRate)
@@ -16,40 +16,45 @@ class GatewayAudioAssemblerTest {
         assertEquals(2, frame.fragments)
     }
 
-    @Test fun joinsFragmentsAtTenAndElevenMilliseconds() {
-        requireNotNull(assemblePair(10_000_000L))
-        requireNotNull(assemblePair(11_000_000L))
+    @Test fun emitsFramesEvenWhenSeveral20msFramesArriveBackToBack() {
+        val assembler = GatewayAudioAssembler()
+        assertNull(assembler.accept(10, ByteArray(1_364)))
+        val first = assembler.accept(11, ByteArray(556))
+        val second = assembler.accept(12, ByteArray(1_364))
+        val third = assembler.accept(13, ByteArray(556))
+        requireNotNull(first)
+        assertNull(second)
+        requireNotNull(third)
+        assertEquals(1_920, first.pcm.size)
+        assertEquals(1_920, third.pcm.size)
     }
 
-    @Test fun flushesCompletedSinglePacket() {
+    @Test fun emitsCompletedSinglePacketImmediately() {
         val assembler = GatewayAudioAssembler()
-        val now = 2_000_000_000L
-        assertNull(assembler.accept(ByteArray(1_920), now))
-        val frame = assembler.flushIfDue(now + 13_000_000L)
+        val frame = assembler.accept(1, ByteArray(1_920))
         requireNotNull(frame)
         assertEquals(1_920, frame.pcm.size)
         assertEquals(48_000, frame.sampleRate)
     }
 
-    @Test fun emitsFinishedFrameBeforeNextGroup() {
+    @Test fun dropsIncompleteOrSequenceGappedFragments() {
         val assembler = GatewayAudioAssembler()
-        val now = 3_000_000_000L
-        assembler.accept(ByteArray(1_364), now)
-        assembler.accept(ByteArray(556), now + 2_000_000L)
-        val frame = assembler.accept(ByteArray(1_364), now + 22_000_000L)
-        requireNotNull(frame)
-        assertEquals(1_920, frame.pcm.size)
-        assertEquals(48_000, frame.sampleRate)
+        assertNull(assembler.accept(20, ByteArray(1_364)))
+        assertNull(assembler.accept(22, ByteArray(556)))
+        assertNull(assembler.accept(23, ByteArray(1_364)))
+        requireNotNull(assembler.accept(24, ByteArray(556)))
     }
 
-    @Test fun dropsIncompleteOrReversedFragments() {
+    @Test fun joinsTwoChannelThreeFragmentFrame() {
         val assembler = GatewayAudioAssembler()
-        val now = 4_000_000_000L
-        assertNull(assembler.accept(ByteArray(1_364), now))
-        assertNull(assembler.flushIfDue(now + 13_000_000L))
-        assertNull(assembler.accept(ByteArray(556), now + 20_000_000L))
-        assertNull(assembler.accept(ByteArray(1_364), now + 21_000_000L))
-        assertNull(assembler.flushIfDue(now + 40_000_000L))
+        assertNull(assembler.accept(50, ByteArray(1_364)))
+        assertNull(assembler.accept(51, ByteArray(1_364)))
+        val frame = assembler.accept(52, ByteArray(1_112))
+        requireNotNull(frame)
+        assertEquals(3_840, frame.pcm.size)
+        assertEquals(48_000, frame.sampleRate)
+        assertEquals(2, frame.channels)
+        assertEquals(3, frame.fragments)
     }
 
     @Test fun receiverCloseDuringAcceptDoesNotEscape() {
@@ -58,7 +63,7 @@ class GatewayAudioAssemblerTest {
             val receiver = GatewayAudioReceiver { }
             val worker = Thread {
                 try {
-                    repeat(100) { receiver.accept(ByteArray(1_364)) }
+                    repeat(100) { receiver.accept(it, ByteArray(1_364)) }
                 } catch (error: Throwable) {
                     errors += error
                 }
@@ -81,11 +86,9 @@ class GatewayAudioAssemblerTest {
         assertNull(gatewayAudioFormat(556))
     }
 
-    private fun assemblePair(jitterNs: Long): GatewayAudioFrame? {
+    private fun assemblePair(firstSeq: Int, secondSeq: Int): GatewayAudioFrame? {
         val assembler = GatewayAudioAssembler()
-        val now = 1_000_000_000L
-        assertNull(assembler.accept(ByteArray(1_364), now))
-        assertNull(assembler.accept(ByteArray(556), now + jitterNs))
-        return assembler.flushIfDue(now + jitterNs + 13_000_000L)
+        assertNull(assembler.accept(firstSeq, ByteArray(1_364)))
+        return assembler.accept(secondSeq, ByteArray(556))
     }
 }

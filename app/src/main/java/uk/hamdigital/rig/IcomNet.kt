@@ -451,10 +451,10 @@ object IcomNet {
                     touchSessionCheckpoint(t, r)
                 }
             }
-            override fun onReceivedWaveData(data: ByteArray) {
+            override fun onReceivedWaveData(sequence: Int, data: ByteArray) {
                 if (r !== rig || target !== t || connectionGeneration.get() != t.generation) return
                 if (t.gatewayMode) {
-                    gatewayReceiver?.accept(data)
+                    gatewayReceiver?.accept(sequence, data)
                 } else {
                     val n = data.size / 2
                     val s = ShortArray(n) { i -> ((data[2 * i].toInt() and 0xFF) or (data[2 * i + 1].toInt() shl 8)).toShort() }
