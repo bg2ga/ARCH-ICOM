@@ -169,7 +169,7 @@ fun ConnectScreen(vm: MainViewModel) {
         address = profile.address
         user = profile.user
         password = profile.password
-        val fixedGateway = profile.model == RigModels.IC7300.id
+        val fixedGateway = RigModels.requiresGateway(profile.model)
         defaults = fixedGateway || profile.useDefaultPorts
         control = if (fixedGateway) "50001" else profile.controlPort.toString()
         serial = if (fixedGateway) "50002" else profile.serialPort.toString()
@@ -181,7 +181,7 @@ fun ConnectScreen(vm: MainViewModel) {
     fun connect(wake: Boolean = true, connectModel: String = modelId, connectCom: Int = gatewayCom.toIntOrNull() ?: 0) {
         modelId = connectModel
         gatewayCom = connectCom.toString()
-        val gateway = connectModel == RigModels.IC7300.id
+        val gateway = RigModels.requiresGateway(connectModel)
         val cp = if (gateway || defaults) 50001 else control.toIntOrNull() ?: 0
         val sp = if (gateway || defaults) 50002 else serial.toIntOrNull() ?: 0
         val ap = if (gateway || defaults) 50003 else audio.toIntOrNull() ?: 0
@@ -340,7 +340,7 @@ fun ConnectScreen(vm: MainViewModel) {
                             vm.updateSettings { it.copy(rigModel = id) }
                             Ic705.configureModel(id, saved.civAddr)
                         }
-                        if (modelId == RigModels.IC7300.id) CompactField(
+                        if (RigModels.requiresGateway(modelId)) CompactField(
                             gatewayCom,
                             { gatewayCom = it.filter(Char::isDigit).take(3) },
                             "网关 COM 口",
@@ -349,7 +349,7 @@ fun ConnectScreen(vm: MainViewModel) {
                         )
                     }
                     if (modelId == RigModels.AUTO) uk.hamdigital.ui.Text(
-                        "连接 IC-7300 RS-BA1 Server 网关时，请手动选择 IC-7300。",
+                        "需要网关的 USB 机型请在“设备型号”中手动选择。",
                         color = Pal.Amber,
                         fontSize = 10.sp,
                         lineHeight = 15.sp,
@@ -394,12 +394,12 @@ fun ConnectScreen(vm: MainViewModel) {
                         CompactField(user, { user = it }, "用户名", Modifier.weight(1f))
                         CompactField(password, { password = it }, "密码", Modifier.weight(1f), password = true)
                     }
-                    if (RigModels.byId(modelId)?.id == RigModels.IC7300.id) {
-                        LoginToggle("默认端口", "IC-7300 网关固定使用 50001 / 50002 / 50003", true) { }
+                    if (RigModels.requiresGateway(modelId)) {
+                        LoginToggle("默认端口", "网关固定使用 50001 / 50002 / 50003", true) { }
                     } else {
                         LoginToggle("默认端口", "50001 / 50002 / 50003", defaults) { defaults = it }
                     }
-                    if (!defaults && RigModels.byId(modelId)?.id != RigModels.IC7300.id) {
+                    if (!defaults && !RigModels.requiresGateway(modelId)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                             PortField("控制", control, { control = it }, Modifier.weight(1f))
                             PortField("串口", serial, { serial = it }, Modifier.weight(1f))
@@ -498,7 +498,7 @@ private fun DeviceModelField(modelId: String, enabled: Boolean, modifier: Modifi
                 text = { uk.hamdigital.ui.Text("自动识别", color = Pal.Text, fontSize = 13.sp) },
                 onClick = { expanded = false; onChange(RigModels.AUTO) },
             )
-            listOf(RigModels.IC705, RigModels.IC7300, RigModels.IC7300MK2, RigModels.IC9700).forEach { model ->
+            RigModels.all.forEach { model ->
                 DropdownMenuItem(
                     text = { uk.hamdigital.ui.Text(model.displayName, color = Pal.Text, fontSize = 13.sp) },
                     onClick = { expanded = false; onChange(model.id) },

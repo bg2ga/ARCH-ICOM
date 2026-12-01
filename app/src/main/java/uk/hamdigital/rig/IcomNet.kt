@@ -178,7 +178,7 @@ object IcomNet {
         authSucceededMs = 0L
         latencyMs.value = -1L
         civQueryNs = 0L
-        val gateway = modelId == uk.hamdigital.core.RigModels.IC7300.id
+        val gateway = uk.hamdigital.core.RigModels.requiresGateway(modelId)
         val effective = effectiveIcomPorts(modelId, port, civPort, audioPort)
         target = Target(ip.trim(), effective.control, user, password, effective.serial, effective.audio, generation, gateway)
         retries = 0; nextTryMs = 0; retryPaused = false
@@ -902,7 +902,7 @@ object IcomNet {
 
     fun powerOff() {
         if (target?.gatewayMode == true) {
-            status.value = "IC-7300 网关模式不支持远程软关机"
+            status.value = "${Ic705.model.value.displayName} 网关模式不支持远程软关机"
             return
         }
         uk.hamdigital.core.PttLock.lock()

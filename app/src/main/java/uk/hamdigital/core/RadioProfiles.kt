@@ -20,7 +20,7 @@ data class RadioProfile(
     val gatewayComPort: Int = 3,
     val useDefaultPorts: Boolean = true,
 ) {
-    fun displayName(): String = name.ifBlank { address.ifBlank { "IC-705" } }
+    fun displayName(): String = name.ifBlank { address.ifBlank { "鏈懡鍚嶇數鍙? } }
 }
 
 data class RadioProfilesSnapshot(

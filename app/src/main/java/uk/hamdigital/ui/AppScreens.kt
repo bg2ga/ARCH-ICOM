@@ -9,7 +9,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -21,7 +20,7 @@ import uk.hamdigital.Screen
 fun AppScreens(vm: MainViewModel) {
     val screen by vm.screen.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize()) {
-        Surface(Modifier.fillMaxSize(), color = Pal.Bg) {
+        AppSurface {
             AnimatedContent(
                 targetState = screen,
                 transitionSpec = {

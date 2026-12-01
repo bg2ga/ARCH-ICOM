@@ -42,11 +42,11 @@ object Transmitter {
         uk.hamdigital.core.PttLock.locked.value -> "PTT 已锁定，请先解锁"
         callsign.isBlank() -> "请先在设置中填写呼号"
         !uk.hamdigital.core.TxControl.licensed -> "请先在设置中确认发射许可提示"
-        Ic705.state.value.link != RigState.Link.CONNECTED -> "IC-705 控制链路未连接，无法发射"
+        Ic705.state.value.link != RigState.Link.CONNECTED -> "${Ic705.model.value.displayName} 控制链路未连接，无法发射"
         !uk.hamdigital.rig.IcomNet.radioStateReady() -> "正在读取电台状态，请稍候"
         !Ic705.model.value.canTransmit(Ic705.state.value.freqHz, Ic705.state.value.mode) -> "当前频率/模式不允许发射"
-        Ic705.net -> if (uk.hamdigital.rig.IcomNet.txAudioReady()) null else "IC-705 音频通道尚未就绪"
-        usbOutput(ctx) == null -> "未发现 IC-705 USB 声卡"
+        Ic705.net -> if (uk.hamdigital.rig.IcomNet.txAudioReady()) null else "${Ic705.model.value.displayName} 音频通道尚未就绪"
+        usbOutput(ctx) == null -> "未发现 ${Ic705.model.value.displayName} USB 声卡"
         else -> null
     }
 
@@ -134,28 +134,28 @@ object Transmitter {
                 val wait = startAtMs - System.currentTimeMillis() - 60; if (wait > 0) Thread.sleep(wait) // key 60 ms before
                 if (stop || !TxControl.isCurrent(txToken)) return@Thread
                 val link = uk.hamdigital.rig.IcomNet.rig // the link it goes out on
-                if (link == null || !uk.hamdigital.rig.IcomNet.radioStateReady() || !uk.hamdigital.rig.IcomNet.txAudioReady()) { lastError.value = "IC-705 参数或音频/控制通道未就绪，未发送"; return@Thread } // (checked again: arranged seconds ago)
+                if (link == null || !uk.hamdigital.rig.IcomNet.radioStateReady() || !uk.hamdigital.rig.IcomNet.txAudioReady()) { lastError.value = "${Ic705.model.value.displayName} 参数或音频/控制通道未就绪，未发送"; return@Thread } // (checked again: arranged seconds ago)
                 val keyedNow = synchronized(streamLock) {
                     if (stop || PttLock.locked.value || !TxControl.isCurrent(txToken)) false
                     else if (!Ic705.ptt(true)) false else { keyed(true); true }
                 }
                 if (!keyedNow) { lastError.value = "PTT 已锁定、发射已取消或指令未发送"; return@Thread }
                 Thread.sleep(60)
-                if (!uk.hamdigital.rig.IcomNet.sendAudio(f)) { lastError.value = "IC-705 音频通道未就绪，已停止发射"; return@Thread }
+                if (!uk.hamdigital.rig.IcomNet.sendAudio(f)) { lastError.value = "${Ic705.model.value.displayName} 音频通道未就绪，已停止发射"; return@Thread }
                 val end = System.currentTimeMillis() + n * 1000L / 12000 + 200
                 var lastPackets = uk.hamdigital.rig.IcomNet.oneShotPackets()
                 var lastProgressMs = System.currentTimeMillis()
                 var dropped = false
                 while (!stop && System.currentTimeMillis() < end) {
                     if (!TxControl.isCurrent(txToken) || uk.hamdigital.rig.IcomNet.rig !== link || !uk.hamdigital.rig.IcomNet.txAudioReady()) {
-                        dropped = true; lastError.value = "IC-705 WiFi/音频链路中断，已停止发射"; break
+                        dropped = true; lastError.value = "${Ic705.model.value.displayName} 音频链路中断，已停止发射"; break
                     }
                     val now = System.currentTimeMillis()
                     val packets = uk.hamdigital.rig.IcomNet.oneShotPackets()
                     if (packets != lastPackets) { lastPackets = packets; lastProgressMs = now }
-                    else if (now - lastProgressMs > 750L) { dropped = true; lastError.value = "IC-705 TX 音频流停滞，已停止发射"; break }
+                    else if (now - lastProgressMs > 750L) { dropped = true; lastError.value = "${Ic705.model.value.displayName} TX 音频流停滞，已停止发射"; break }
                     if (!uk.hamdigital.rig.IcomNet.oneShotActive() && now < end - 500L) {
-                        dropped = true; lastError.value = "IC-705 TX 音频线程提前退出，已停止发射"; break
+                        dropped = true; lastError.value = "${Ic705.model.value.displayName} TX 音频线程提前退出，已停止发射"; break
                     }
                     Thread.sleep(20)
                 }
@@ -207,7 +207,7 @@ object Transmitter {
     fun startStream(ctx: Context, callsign: String, rate: Int, tag: String, sourceToken: Long = 0L): Boolean = synchronized(streamLock) {
         blocked(ctx, callsign)?.let { lastError.value = it; return false }
         if (thread != null || streamOn) { lastError.value = "已有发射任务"; return false }
-        if (Ic705.net && !uk.hamdigital.rig.IcomNet.streamAvailable()) { lastError.value = "IC-705 音频/CI-V 通道未就绪"; return false }
+        if (Ic705.net && !uk.hamdigital.rig.IcomNet.streamAvailable()) { lastError.value = "${Ic705.model.value.displayName} 音频/CI-V 通道未就绪"; return false }
         val txToken = TxControl.beginTx()
         if (!acquireStreamFocus(ctx, txToken)) {
             TxControl.cancelTx()
@@ -272,10 +272,10 @@ object Transmitter {
                 val why = when {
                     now - startMs > STREAM_MAX_MS -> "发射超过 2 分钟，已自动停止"
                     !TxControl.isCurrent(streamGeneration) -> "发射已被后台安全机制停止"
-                    Ic705.net && (uk.hamdigital.rig.IcomNet.rig !== link || !uk.hamdigital.rig.IcomNet.loggedIn || !uk.hamdigital.rig.IcomNet.streamHealthy()) -> "IC-705 TX 音频链路中断，已停止发射"
-                    Ic705.net && now - lastTxProgressMs > 750L -> "IC-705 TX 音频流停滞，已停止发射"
+                    Ic705.net && (uk.hamdigital.rig.IcomNet.rig !== link || !uk.hamdigital.rig.IcomNet.loggedIn || !uk.hamdigital.rig.IcomNet.streamHealthy()) -> "${Ic705.model.value.displayName} TX 音频链路中断，已停止发射"
+                    Ic705.net && now - lastTxProgressMs > 750L -> "${Ic705.model.value.displayName} TX 音频流停滞，已停止发射"
                     now - lastWriteProgressMs > 750L -> "音频源中断，已停止发射"
-                    !Ic705.net && Ic705.state.value.link != RigState.Link.CONNECTED -> "IC-705 控制链路断开，已停止发射"
+                    !Ic705.net && Ic705.state.value.link != RigState.Link.CONNECTED -> "${Ic705.model.value.displayName} 控制链路断开，已停止发射"
                     else -> null
                 }
                 if (why != null) { lastError.value = why; stopStream() }

@@ -335,7 +335,7 @@ fun SettingsScreen(vm: MainViewModel) {
                             profileError = "已有电台连接任务正在进行，请等待完成或先断开。"
                             return@ConnectionSection
                         }
-                        val gatewayModel = s.rigModel == uk.hamdigital.core.RigModels.IC7300.id
+                        val gatewayModel = uk.hamdigital.core.RigModels.requiresGateway(s.rigModel)
                         val cp = if (gatewayModel || defaults) 50001 else control.toIntOrNull() ?: 0
                         val sp = if (gatewayModel || defaults) 50002 else serial.toIntOrNull() ?: 0
                         val ap = if (gatewayModel || defaults) 50003 else audio.toIntOrNull() ?: 0
@@ -444,7 +444,7 @@ private fun ConnectionSection(
             Row(Modifier.padding(horizontal = 9.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).pointerInput(p.id) { detectTapGestures(onLongPress = { onRenameProfile(p) }) }) {
                     uk.hamdigital.ui.Text(p.displayName(), color = if (current) Pal.Cyan else Pal.Text, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    uk.hamdigital.ui.Text(uk.hamdigital.core.RigModels.displayName(p.model) + " · " + p.address + "   控制 " + p.controlPort + " / 串口 " + p.serialPort + " / 音频 " + p.audioPort + if (p.model == uk.hamdigital.core.RigModels.IC7300.id) " / COM " + p.gatewayComPort else "", color = Pal.Muted, fontSize = 10.sp)
+                    uk.hamdigital.ui.Text(uk.hamdigital.core.RigModels.displayName(p.model) + " · " + p.address + "   控制 " + p.controlPort + " / 串口 " + p.serialPort + " / 音频 " + p.audioPort + if (uk.hamdigital.core.RigModels.requiresGateway(p.model)) " / COM " + p.gatewayComPort else "", color = Pal.Muted, fontSize = 10.sp)
                 }
                 TextButton({ onUseProfile(p) }, enabled = !connected) { uk.hamdigital.ui.Text("使用", color = if (connected) Pal.Dim else Pal.Cyan, fontSize = 11.sp) }
                 TextButton({ onDeleteProfile(p) }) { uk.hamdigital.ui.Text("删除", color = Pal.Red, fontSize = 11.sp) }
@@ -458,20 +458,20 @@ private fun ConnectionSection(
         ChoiceRow(model.displayName, modelId == model.id, enabled = !connected) { onModel(model.id) }
     }
     if (modelId == uk.hamdigital.core.RigModels.AUTO) uk.hamdigital.ui.Text(
-        "连接 IC-7300 RS-BA1 Server 网关时必须选择 IC-7300。",
+        "使用 RS-BA1 Server 网关时，必须选择与实际电台一致的型号并填写 Server 端虚拟 COM 口。",
         color = Pal.Amber,
         fontSize = 10.sp,
         lineHeight = 15.sp,
     )
-    if (modelId == uk.hamdigital.core.RigModels.IC7300.id) {
+    if (uk.hamdigital.core.RigModels.requiresGateway(modelId)) {
         GroupTitle("RS-BA1 网关")
-        CompactField(gatewayCom, { onGatewayCom(it.filter(Char::isDigit).take(3)) }, "Server 端虚拟 COM 口（例如 3）", Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
+        CompactField(gatewayCom, { onGatewayCom(it.filter(Char::isDigit).take(3)) }, "Server 端虚拟 COM 口（树莓派网关可保持 3）", Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
         uk.hamdigital.ui.Text("该号码必须与 Server PC 上使用的虚拟串口编号一致。ARCH-ICOM 通过 UDP 建立 CI-V 通道，不需要手机上再安装虚拟串口驱动。", color = Pal.Muted, fontSize = 10.sp, lineHeight = 15.sp)
     }
     if (connected) uk.hamdigital.ui.Text("连接期间不能更改电台型号；请先断开连接。", color = Pal.Muted, fontSize = 10.sp)
     GroupTitle("网络地址")
     CompactField(address, onAddress, "地址（IP 或域名）", Modifier.fillMaxWidth())
-    val gatewayModel = modelId == uk.hamdigital.core.RigModels.IC7300.id
+    val gatewayModel = uk.hamdigital.core.RigModels.requiresGateway(modelId)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Checkbox(if (gatewayModel) true else defaults, { if (!gatewayModel) onDefaults(it) })
         uk.hamdigital.ui.Text(if (gatewayModel) "网关固定端口 50001 / 50002 / 50003" else "使用默认端口 50001 / 50002 / 50003", color = Pal.Text, fontSize = 12.sp)
@@ -584,8 +584,8 @@ private fun DisplaySection(vm: MainViewModel, s: uk.hamdigital.core.Settings) {
 @Composable
 private fun FirmwareSection() {
     GroupTitle("兼容范围")
-    uk.hamdigital.ui.Text("ARCH-ICOM 当前支持内置 LAN 的 IC-705、IC-7300MK2 和 IC-9700。收音机型号自动从 CI-V 地址识别，也可在“电台连接”中手动指定。", color = Pal.Text2, fontSize = 12.sp, lineHeight = 17.sp)
-    uk.hamdigital.ui.Text("IC-7300 原版没有内置 LAN/WiFi；ARCH-ICOM 通过用户自己的 RS-BA1 Server PC 网关连接，并要求填写网关虚拟 COM 口编号。本应用不会把 IC-7300 伪装成内置 LAN 机型。", color = Pal.Amber, fontSize = 12.sp, lineHeight = 17.sp)
+    uk.hamdigital.ui.Text("ARCH-ICOM 当前支持 16 个 ICOM 机型连接档案。型号可从 CI-V 地址自动识别，也可在“电台连接”中手动指定。", color = Pal.Text2, fontSize = 12.sp, lineHeight = 17.sp)
+    uk.hamdigital.ui.Text("无内置 LAN/WiFi 的 USB 机型（包括 IC-7300、IC-7100 等）；ARCH-ICOM 通过用户自己的 RS-BA1 Server PC 网关连接，并要求填写网关虚拟 COM 口编号。本应用不会把 USB 网关机型伪装成内置 LAN 机型。", color = Pal.Amber, fontSize = 12.sp, lineHeight = 17.sp)
     uk.hamdigital.ui.Text("远程发射必须开启电台本机 TX Time-out Timer，并确认假负载或天线、功率与 SWR。", color = Pal.Muted, fontSize = 11.sp, lineHeight = 16.sp)
 }
 

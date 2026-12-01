@@ -1,11 +1,10 @@
 # 源码说明
 
-- 正式源码包：`ARCH-ICOM-source-1.2.3.tar.gz`
-- 压缩包 SHA-256：`77601b6727078f8ac742254a76144c0062152bcfac5443399cd61cb1fda94472`
-- 发布清单源码树 SHA-256：`929bb4a1d9341664d636d869b3724d8e0e34f4f0a1c8445382918c528a8d54f1`
-- 应用版本：`1.2.3` / versionCode `15`
-- Application ID：`cn.arch.arch705.basic`
+- 应用版本：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-1.2.5-release-source\android-arch-icom; Branch=main; Title=ARCH-ICOM 1.2.5; AppId=cn.arch.arch705.basic; Version=1.2.5; Code=17; SourceHash=1f43ee4efac2045cbd85d2f873ec4c396c33d581718f314aca1b84e79524f5cf; SourceName=arch-icom-ordinary-1.2.5.tar.gz; Notes=D:\CODEX\IC-705\android-arch-icom\release-notes-1.2.5.md; Doc=RELEASE-1.2.5.md}.Version) / versionCode $(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-1.2.5-release-source\android-arch-icom; Branch=main; Title=ARCH-ICOM 1.2.5; AppId=cn.arch.arch705.basic; Version=1.2.5; Code=17; SourceHash=1f43ee4efac2045cbd85d2f873ec4c396c33d581718f314aca1b84e79524f5cf; SourceName=arch-icom-ordinary-1.2.5.tar.gz; Notes=D:\CODEX\IC-705\android-arch-icom\release-notes-1.2.5.md; Doc=RELEASE-1.2.5.md}.Code)
+- Application ID：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-1.2.5-release-source\android-arch-icom; Branch=main; Title=ARCH-ICOM 1.2.5; AppId=cn.arch.arch705.basic; Version=1.2.5; Code=17; SourceHash=1f43ee4efac2045cbd85d2f873ec4c396c33d581718f314aca1b84e79524f5cf; SourceName=arch-icom-ordinary-1.2.5.tar.gz; Notes=D:\CODEX\IC-705\android-arch-icom\release-notes-1.2.5.md; Doc=RELEASE-1.2.5.md}.AppId)
+- 正式源码包：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-1.2.5-release-source\android-arch-icom; Branch=main; Title=ARCH-ICOM 1.2.5; AppId=cn.arch.arch705.basic; Version=1.2.5; Code=17; SourceHash=1f43ee4efac2045cbd85d2f873ec4c396c33d581718f314aca1b84e79524f5cf; SourceName=arch-icom-ordinary-1.2.5.tar.gz; Notes=D:\CODEX\IC-705\android-arch-icom\release-notes-1.2.5.md; Doc=RELEASE-1.2.5.md}.SourceName)
+- 源码包 SHA-256：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-1.2.5-release-source\android-arch-icom; Branch=main; Title=ARCH-ICOM 1.2.5; AppId=cn.arch.arch705.basic; Version=1.2.5; Code=17; SourceHash=1f43ee4efac2045cbd85d2f873ec4c396c33d581718f314aca1b84e79524f5cf; SourceName=arch-icom-ordinary-1.2.5.tar.gz; Notes=D:\CODEX\IC-705\android-arch-icom\release-notes-1.2.5.md; Doc=RELEASE-1.2.5.md}.SourceHash)
 
-GitHub 分支在正式源码包基础上增加了 README、构建说明、安全说明和统一 `.gitignore`，因此 GitHub 自动生成的分支归档哈希会与原始源码包哈希不同。
+GitHub 分支在源码包基础上增加了 README、构建说明、安全说明和统一 .gitignore，因此分支归档哈希会与原始压缩包不同。
 
 本仓库不包含 APK、AAB、正式签名证书、签名密码、API Token 或用户配置。
