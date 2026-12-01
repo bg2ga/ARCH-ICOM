@@ -44,6 +44,9 @@ object BandPlan {
         BandPreset("2m", 145_500_000L, FM, VHF_UHF_SQUELCH, 1),
         BandPreset("70cm", 438_500_000L, FM, VHF_UHF_SQUELCH, 1),
         BandPreset("23cm/1.2G", 1_295_000_000L, FM, VHF_UHF_SQUELCH, 1),
+        BandPreset("2.4G", 2_450_000_000L, FM, VHF_UHF_SQUELCH, 1),
+        BandPreset("5.6G", 5_800_000_000L, FM, VHF_UHF_SQUELCH, 1),
+        BandPreset("10G", 10_300_000_000L, FM, VHF_UHF_SQUELCH, 1),
     )
 
     private val presetsByLabel = presets.associateBy { it.label }
@@ -68,6 +71,9 @@ object BandPlan {
         inRange(hz, 144_000_000L, 148_000_000L) -> "2m"
         inRange(hz, 430_000_000L, 450_000_000L) -> "70cm"
         inRange(hz, 1_240_000_000L, 1_300_000_000L) -> "23cm/1.2G"
+        inRange(hz, 2_400_000_000L, 2_500_000_000L) -> "2.4G"
+        inRange(hz, 5_650_000_000L, 5_925_000_000L) -> "5.6G"
+        inRange(hz, 10_000_000_000L, 10_500_000_000L) -> "10G"
         else -> "其他"
     }
 
@@ -88,6 +94,9 @@ object BandPlan {
         inRange(hz, 144_000_000L, 148_000_000L) -> FM
         inRange(hz, 430_000_000L, 450_000_000L) -> FM
         inRange(hz, 1_240_000_000L, 1_300_000_000L) -> FM
+        inRange(hz, 2_400_000_000L, 2_500_000_000L) -> FM
+        inRange(hz, 5_650_000_000L, 5_925_000_000L) -> FM
+        inRange(hz, 10_000_000_000L, 10_500_000_000L) -> FM
         hz <= 10_150_000L -> LSB
         hz < 30_000_000L -> USB
         else -> FM
@@ -97,7 +106,8 @@ object BandPlan {
 
     fun usesSquelch(hz: Long): Boolean = inRange(hz, 108_000_000L, 137_000_000L) ||
         inRange(hz, 144_000_000L, 148_000_000L) || inRange(hz, 430_000_000L, 450_000_000L) ||
-        inRange(hz, 1_240_000_000L, 1_300_000_000L)
+        inRange(hz, 1_240_000_000L, 1_300_000_000L) || inRange(hz, 2_400_000_000L, 2_500_000_000L) ||
+        inRange(hz, 5_650_000_000L, 5_925_000_000L) || inRange(hz, 10_000_000_000L, 10_500_000_000L)
 
     private fun inRange(value: Long, from: Long, to: Long): Boolean = value in from..to
 }

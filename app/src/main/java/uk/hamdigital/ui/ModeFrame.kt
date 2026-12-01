@@ -101,7 +101,7 @@ fun ModeFrame(
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) { actions() }
         }
-        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp).padding(top = 2.dp), content = content)
+        Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 12.dp).padding(top = 2.dp), content = content)
     }
 }
 
@@ -155,11 +155,12 @@ fun RxStatus(rx: RxState, extra: String = "") {
     val outError by AudioOut.error.collectAsStateWithLifecycle()
     val captureError by AudioIn.captureError.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { while (true) { lvl = AudioIn.level
-        link = if (AudioIn.wifi && !uk.hamdigital.rig.IcomNet.loggedIn) "WiFi: ${uk.hamdigital.rig.IcomNet.status.value.ifEmpty { "未连接，请到设置页检查连接" }}" else ""
-        loss = if (AudioIn.wifi) uk.hamdigital.rig.IcomNet.rxAudioStats()?.takeIf { it[1] + it[2] > 0 }?.let { "  •  WiFi 音频：丢失 %d，恢复 %d，共 %d".format(it[1], it[2], it[0]) } ?: "" else ""
+        link = if (AudioIn.wifi && !uk.hamdigital.rig.IcomNet.loggedIn) "线路：${uk.hamdigital.rig.IcomNet.routeDisplayName()} · ${uk.hamdigital.rig.IcomNet.status.value.ifEmpty { "未连接，请到设置页检查连接" }}" else ""
+        loss = if (AudioIn.wifi) uk.hamdigital.rig.IcomNet.rxAudioStats()?.takeIf { it[1] + it[2] > 0 }?.let { "  •  音频丢包：丢失 %d，恢复 %d，共 %d".format(it[1], it[2], it[0]) } ?: "" else ""
         delay(100) } }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        uk.hamdigital.ui.Text(rx.error ?: outError ?: captureError ?: link.ifEmpty { if (rx.running) "音频：${AudioIn.sourceName}$loss" else "正在启动音频…" }, color = if (rx.error != null || outError != null || captureError != null) Pal.Red else if (link.isNotEmpty()) Pal.Amber else Pal.Text2,
+        val source = if (AudioIn.wifi) uk.hamdigital.rig.IcomNet.audioSourceLabel() else AudioIn.sourceName
+        uk.hamdigital.ui.Text(rx.error ?: outError ?: captureError ?: link.ifEmpty { if (rx.running) "音频：$source$loss" else "正在启动音频…" }, color = if (rx.error != null || outError != null || captureError != null) Pal.Red else if (link.isNotEmpty()) Pal.Amber else Pal.Text2,
             fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 2)
         if (extra.isNotEmpty()) uk.hamdigital.ui.Text(extra, color = Pal.Amber, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 8.dp)) // the page's own note
         val db = if (lvl > 0.001f) 20 * log10(lvl) else -60f // level in dB

@@ -51,7 +51,7 @@ import uk.hamdigital.core.Mode
 fun AppScreens(vm: MainViewModel) {
     val screen by vm.screen.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize()) {
-        Surface(Modifier.fillMaxSize(), color = Pal.Bg) {
+        AppSurface {
             AnimatedContent(
                 targetState = screen,
                 transitionSpec = {

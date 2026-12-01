@@ -72,7 +72,7 @@ fun CwScreen(vm: MainViewModel) {
     fun sendCw(t: String) = gate.ask {
         txMsg = when {
             s.callsign.isBlank() -> "请先在设置中填写呼号"
-            Ic705.state.value.link != RigState.Link.CONNECTED -> "IC-705 控制链路未连接"
+            Ic705.state.value.link != RigState.Link.CONNECTED -> "${Ic705.model.value.displayName} 控制链路未连接"
             uk.hamdigital.core.PttLock.locked.value -> "PTT 已锁定，请先解锁"
             else -> if (Ic705.sendCwMessage(t, txWpm)) {
                 CwNative.control(0, 0f)

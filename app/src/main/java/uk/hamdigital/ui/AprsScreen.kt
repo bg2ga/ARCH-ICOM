@@ -2,10 +2,14 @@
 // USB-D - the speed follows the radio), a waterfall, how many frames have been heard, and three lists: Heard (every
 // frame, newest first: time, station, what it is, its text), Stations (each station's latest, with distance and
 // bearing from you when it gave a position) and Messages (APRS messages to you, and those you sent). Map shows the
-// stations with a position. Sending: Beacon sends your position (your locator's middle - not your exact address - with
-// the symbol and comment chosen); in Messages, a station and text sends a message. One frame each, one transmission.
+// stations with a position. Sending: Beacon uses this phone's current GPS/network position with the configured APRS
+// SSID, symbol and comment; in Messages, a station and text sends a message. One frame each, one transmission.
 package uk.hamdigital.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -18,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -29,6 +34,7 @@ import uk.hamdigital.audio.Transmitter
 import uk.hamdigital.core.Aprs
 import uk.hamdigital.core.Locator
 import uk.hamdigital.core.Mode
+import uk.hamdigital.core.PhoneLocation
 import uk.hamdigital.rig.Ic705
 import java.time.Instant
 import java.time.ZoneOffset
@@ -41,7 +47,7 @@ private val SYMBOLS = listOf("/-" to "Home", "/>" to "Car", "/[" to "On foot", "
 fun AprsScreen(vm: MainViewModel) {
     val ctx = LocalContext.current
     val s by vm.settings.collectAsStateWithLifecycle()  // station, audio choice, level
-    remember(s.callsign) { Aprs.myCall = s.callsign; 0 }
+    LaunchedEffect(s.callsign, s.aprsSsid) { Aprs.myCall = Aprs.withSsid(s.callsign, s.aprsSsid) }
     val rig by Ic705.state.collectAsStateWithLifecycle()
     val baud by Aprs.baud.collectAsStateWithLifecycle()
     LaunchedEffect(rig.freqHz) { val b = if (rig.freqHz in 1..29_999_999) 300 else 1200; if (b != baud || !started) { Aprs.open(b); started = true } } // the speed follows the radio (VHF / UHF 1200, HF 300)
@@ -56,9 +62,61 @@ fun AprsScreen(vm: MainViewModel) {
     var to by remember { mutableStateOf("") }; var text by remember { mutableStateOf("") }
     var msg by remember { mutableStateOf("") }          // what happened when sending
     val gate = rememberTxGate(vm)                      // the licence notice before transmitting
-    val home = Locator.toLatLon(s.locator)
-    fun send(tnc2: String?) { if (tnc2 == null) { msg = "Set your callsign and locator in Settings first"; return }
-        gate.ask { msg = Aprs.send(ctx, s.callsign, tnc2, s.txLevel / 100.0) ?: "Sent: ${tnc2.substringAfter(':')}" } }
+    var phoneFix by remember { mutableStateOf<PhoneLocation.Fix?>(null) }
+    var locating by remember { mutableStateOf(false) }
+    var locationStatus by remember { mutableStateOf("APRS 信标使用手机实时定位") }
+
+    fun refreshLocation() {
+        locating = true
+        locationStatus = "正在获取手机位置…"
+        PhoneLocation.current(ctx) { fix ->
+            locating = false
+            phoneFix = fix
+            locationStatus = if (fix == null) "无法获取手机位置，请检查定位服务与精确位置权限"
+            else "手机定位：%.6f, %.6f%s".format(fix.latitude, fix.longitude,
+                fix.accuracyMeters?.let { " · 精度 %.0f m".format(it) } ?: "")
+        }
+    }
+
+    val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (PhoneLocation.hasPrecisePermission(ctx)) refreshLocation()
+        else locationStatus = "需要“精确位置”权限才能发送准确的 APRS 信标"
+    }
+    LaunchedEffect(Unit) {
+        if (PhoneLocation.hasPermission(ctx)) refreshLocation()
+        else locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+    }
+
+    val sourceCall = Aprs.withSsid(s.callsign, s.aprsSsid)
+    val home = phoneFix?.let { it.latitude to it.longitude } ?: Locator.toLatLon(s.locator)
+    fun send(tnc2: String?) {
+        if (tnc2 == null) { msg = "请先设置呼号"; return }
+        gate.ask { msg = Aprs.send(ctx, sourceCall, tnc2, s.txLevel / 100.0) ?: "Sent: ${tnc2.substringAfter(':')}" }
+    }
+    fun sendBeacon() {
+        if (s.callsign.isBlank()) { msg = "请先在设置中填写呼号"; return }
+        if (!PhoneLocation.hasPrecisePermission(ctx)) {
+            msg = "发送信标需要手机精确位置权限"
+            locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            return
+        }
+        locating = true
+        locationStatus = "正在获取手机位置…"
+        PhoneLocation.current(ctx) { fix ->
+            locating = false
+            if (fix == null) {
+                msg = "无法获取手机位置，未发送信标"
+                locationStatus = "无法获取手机位置，请开启 GPS/网络定位后重试"
+                return@current
+            }
+            phoneFix = fix
+            locationStatus = "手机定位：%.6f, %.6f%s".format(fix.latitude, fix.longitude,
+                fix.accuracyMeters?.let { " · 精度 %.0f m".format(it) } ?: "")
+            val tnc2 = Aprs.beacon(s.callsign, s.aprsSsid, fix.latitude, fix.longitude, symbol, comment)
+            if (tnc2 == null) msg = "APRS 信标编码失败"
+            else gate.ask { msg = Aprs.send(ctx, sourceCall, tnc2, s.txLevel / 100.0) ?: "已发送信标：$sourceCall" }
+        }
+    }
     ModeFrame("APRS / Packet", { vm.back() }, actions = { TextButton({ map = true }) { uk.hamdigital.ui.Text("Map", color = Pal.Text2) } }) {
         RxStatus(rx)                                    // audio, level
         RigBar(Mode.APRS)                               // the radio, the frequencies
@@ -88,15 +146,21 @@ fun AprsScreen(vm: MainViewModel) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         CompactField(to, { to = it.uppercase().take(9) }, "To", Modifier.width(110.dp))
                         CompactField(text, { text = it.take(67) }, "Message", Modifier.weight(1f))
-                        Button({ if (to.isNotBlank() && text.isNotBlank()) { send(if (s.callsign.isBlank()) null else Aprs.message(s.callsign, to, text)); text = "" } }) { uk.hamdigital.ui.Text("Send") }
+                        Button({ if (to.isNotBlank() && text.isNotBlank()) { send(if (s.callsign.isBlank()) null else Aprs.message(s.callsign, s.aprsSsid, to, text)); text = "" } }) { uk.hamdigital.ui.Text("Send") }
                     }
                 }
             }
         }
         if (msg.isNotEmpty()) uk.hamdigital.ui.Text(msg, color = if (msg.startsWith("Sent")) Pal.Green else Pal.Red, fontSize = 12.sp, maxLines = 2)
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) { // your beacon
-            Button({ send(Aprs.beacon(s.callsign, s.locator, symbol, comment)) }) { uk.hamdigital.ui.Text("Beacon") }
+            Button({ sendBeacon() }) { uk.hamdigital.ui.Text(if (locating) "定位中…" else "Beacon") }
             SYMBOLS.forEach { (code, name) -> SmallChip(name, code == symbol) { symbol = code } }
+            SmallChip("刷新定位", false) { if (PhoneLocation.hasPermission(ctx)) refreshLocation() else locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }
+        }
+        uk.hamdigital.ui.Text("源地址：${sourceCall.ifBlank { "未设置呼号" }}  •  $locationStatus", color = if (phoneFix == null) Pal.Amber else Pal.Green, fontSize = 11.sp, maxLines = 2)
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            uk.hamdigital.ui.Text("APRS 后缀", color = Pal.Muted, fontSize = 11.sp)
+            (1..15).forEach { n -> SmallChip("-$n", s.aprsSsid == n) { vm.updateSettings { it.copy(aprsSsid = n) } } }
         }
         CompactField(comment, { comment = it.take(40) }, "Beacon comment", Modifier.fillMaxWidth().padding(top = 4.dp))
     }

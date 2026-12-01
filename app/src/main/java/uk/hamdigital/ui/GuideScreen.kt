@@ -53,7 +53,7 @@ private val GUIDE = listOf(
         "(WLAN on, joined to the same network as the phone - or join the phone to the radio's own access point); its IP address is " +
         "under WLAN Set > Connection Status; MENU > SET > WLAN Set > Remote Settings > Network User1 sets a user name and password. Enter them in " +
         "Settings > Connection: WiFi and tap Connect over WiFi; the app then connects by WiFi whenever it starts, until you tap " +
-        "\"Use the USB lead\". The page's status line shows \"Audio: IC-705 (WiFi)\".\n" +
+        "\"Use the USB lead\". The page's status line shows the actual radio model and current route, for example \"Audio: IC-7300 · RS-BA1 Gateway · WiFi\".\n" +
         B + "The link keeps running when you switch to another app or the screen goes off - a \"HF Digital Modes\" notification " +
         "shows it is; closing the app (Back from the menu) logs out of the radio. If the phone's WiFi drops, or the radio stops " +
         "answering, the app reconnects by itself. The radio takes a minute or two to let go of a session that ended without " +

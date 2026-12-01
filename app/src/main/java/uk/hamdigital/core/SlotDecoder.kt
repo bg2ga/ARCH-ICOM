@@ -1,6 +1,6 @@
 // FT8 / FT4 / FT2 receive: SlotAudio keeps the last 30 s of 12 kHz audio with its UTC time, and when each slot (15 s FT8,
 // 7.5 s FT4, 3.75 s FT2, starting on the UTC clock) is nearly over hands that slot's audio to ft8_lib on a background thread. The results go
-// into a list (newest first) that the page shows; it is kept while the app runs, so leaving the page and coming back
+// into a list (newest first) that the page shows; the most recent 100 entries are kept while the app runs, so leaving the page and coming back
 // keeps what was heard.
 package uk.hamdigital.core
 
@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import uk.hamdigital.engine.Ft8Native
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 
 /** One decoded message. */
@@ -25,6 +26,7 @@ data class FtDecode(
     val toMe: Boolean,                                // addressed to your callsign
 ) {
     val utc: String get() = Instant.ofEpochMilli(slotMs).atZone(ZoneOffset.UTC).let { "%02d%02d%02d".format(it.hour, it.minute, it.second) } // "123045"
+    val bjc: String get() = Instant.ofEpochMilli(slotMs).atZone(ZoneId.of("Asia/Shanghai")).let { "%02d%02d%02d".format(it.hour, it.minute, it.second) } // Beijing time
 }
 
 /** The FT modes: one decoder (ft8_lib), the same messages and contacts, three speeds. [code] is ft8_slot.c's mode;
@@ -60,7 +62,7 @@ class SlotDecoder(val ft: FtMode) {
         busy.value = true
         val lines = try { Ft8Native.decode(out, out.size, ft.code) } catch (e: Throwable) { emptyArray() } // ft8_lib
         val got = lines.mapNotNull { parse(slot, it) }.sortedBy { it.freq } // by frequency within the slot
-        _decodes.value = (got + _decodes.value).take(600) // newest slot first; the most recent 600 kept
+        _decodes.value = (got + _decodes.value).take(100) // newest slot first; keep the most recent 100 entries
         FtQso.of(ft).onDecodes(got)                   // a contact in progress moves on (auto-sequencing)
         lastCount.value = got.size; busy.value = false
     }
@@ -91,3 +93,4 @@ class SlotDecoder(val ft: FtMode) {
         fun of(ft: FtMode) = when (ft) { FtMode.FT8 -> FT8; FtMode.FT4 -> FT4; FtMode.FT2 -> FT2 } // a mode's decoder
     }
 }
+

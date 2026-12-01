@@ -34,7 +34,7 @@ public final class Updater {
     public interface StatusListener { void onStatus(String status); }
 
     private static final String MANIFEST_URL = "https://hljrsa.cn:50113/releases/ota/ic705-remote-version.json";
-    private static final String ALLOWED_APK_PREFIX = "https://hljrsa.cn:50113/releases/apps/arch705-basic/";
+    private static final String ALLOWED_APK_PREFIX = "https://hljrsa.cn:50113/releases/apps/ic705-remote/";
     private static final String PREFS = "arch705_basic_updater";
     private static final String KEY_PENDING_APK = "pending_apk";
     private static final String KEY_PENDING_SHA = "pending_sha256";
@@ -315,7 +315,7 @@ public final class Updater {
                     && "hljrsa.cn".equalsIgnoreCase(candidate.getHost())
                     && candidate.getPort() == 50113
                     && path != null
-                    && path.startsWith("/releases/apps/arch705-basic/")
+                    && path.startsWith("/releases/apps/ic705-remote/")
                     && path.endsWith(".apk")
                     && !path.contains("..")
                     && candidate.getQuery() == null

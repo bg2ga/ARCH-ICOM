@@ -66,6 +66,12 @@ internal fun transientBackgroundNetworkError(background: Boolean, message: Strin
         lower.contains("ehostunreach") || lower.contains("no route to host")
 }
 
+internal fun routeDisplayNameFor(gateway: Boolean, route: String): String =
+    if (gateway) "RS-BA1 网关 · $route" else "直连 · $route"
+
+internal fun audioSourceLabelFor(modelName: String, gateway: Boolean, route: String): String =
+    "$modelName · ${routeDisplayNameFor(gateway, route)}"
+
 internal fun chooseNetworkRoute(local: Boolean, onVpn: Boolean, hasWifi: Boolean, hasDefault: Boolean, tryAlternate: Boolean): NetworkRoutePreference =
     when {
         !hasDefault -> NetworkRoutePreference.WIFI
@@ -178,7 +184,7 @@ object IcomNet {
         authSucceededMs = 0L
         latencyMs.value = -1L
         civQueryNs = 0L
-        val gateway = modelId == uk.hamdigital.core.RigModels.IC7300.id
+        val gateway = uk.hamdigital.core.RigModels.requiresGateway(modelId)
         val effective = effectiveIcomPorts(modelId, port, civPort, audioPort)
         target = Target(ip.trim(), effective.control, user, password, effective.serial, effective.audio, generation, gateway)
         retries = 0; nextTryMs = 0; retryPaused = false
@@ -900,9 +906,26 @@ object IcomNet {
     /** Soft power off over CI-V, then close the remote session so it cannot reconnect. */
     fun isGatewayConnection(): Boolean = target?.gatewayMode == true
 
+    /** The line actually used by the current Icom LAN session. */
+    private fun activeRouteName(): String {
+        val network = activeNetwork ?: return "网络"
+        val caps = cm?.getNetworkCapabilities(network)
+        return when {
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true -> "VPN"
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "WiFi"
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "有线网络"
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "移动网络"
+            else -> "网络"
+        }
+    }
+
+    fun routeDisplayName(): String = routeDisplayNameFor(isGatewayConnection(), activeRouteName())
+
+    fun audioSourceLabel(): String = audioSourceLabelFor(Ic705.model.value.displayName, isGatewayConnection(), activeRouteName())
+
     fun powerOff() {
         if (target?.gatewayMode == true) {
-            status.value = "IC-7300 网关模式不支持远程软关机"
+            status.value = "${Ic705.model.value.displayName} 网关模式不支持远程软关机"
             return
         }
         uk.hamdigital.core.PttLock.lock()

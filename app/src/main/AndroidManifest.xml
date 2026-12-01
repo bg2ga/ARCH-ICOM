@@ -5,10 +5,14 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />           <!-- receive audio: the IC-705 over USB, or the microphone (asked on first use) -->
     <uses-permission android:name="android.permission.INTERNET" />               <!-- later stages: PSK Reporter / WSPRnet spots, clock check, WiFi link to the IC-705 -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />   <!-- online? -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />    <!-- APRS beacon position from this phone -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />  <!-- fallback location when precise is unavailable -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />            <!-- RadioService: keeps the radio link running in the background -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" /> <!-- (its type: the IC-705) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />  <!-- (and the receive audio) -->
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />          <!-- (the connected-device type needs one of these; also binds to WiFi) -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />                     <!-- keep the UDP link alive while the screen is off -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />             <!-- acquire a Wi-Fi lock for the radio session -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />            <!-- fallback floating PTT when accessibility is unavailable/restricted -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />            <!-- its notification -->
@@ -77,5 +81,6 @@
         </provider>
     </application>
 </manifest>
+
 
 

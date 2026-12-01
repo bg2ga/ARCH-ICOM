@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import uk.hamdigital.core.Mode
+import uk.hamdigital.core.ModeMemory
 import uk.hamdigital.core.PttLock
 import uk.hamdigital.rig.Ic705
 import uk.hamdigital.rig.RigState
@@ -36,12 +37,14 @@ import kotlin.math.abs
 fun AutoTune(m: Mode) {
     val rig by Ic705.state.collectAsStateWithLifecycle() // the radio
     val on = rig.link == RigState.Link.CONNECTED
+    val ctx = LocalContext.current
+    val remembered = if (m == Mode.FT8 || m == Mode.FT4 || m == Mode.FT2) ModeMemory.savedDialHz(ctx, m) else 0L
     var tuned by rememberSaveable(m) { mutableStateOf(false) } // done for this opening
     LaunchedEffect(m, on, rig.freqHz > 0) {
         if (tuned || !on || rig.freqHz <= 0) return@LaunchedEffect // (not until the radio's frequency is known)
         tuned = true
         if (busyTransmitting()) return@LaunchedEffect // never while sending, or with a contact, beacon or message under way
-        val dial = defaultDial(m)                     // the most-used dial for this mode (never inherit 28 MHz)
+        val dial = if (remembered > 0L) remembered / 1000.0 else defaultDial(m) // the last dial used on this mode, else its common calling frequency
         val rm = m.rigMode(dial)                      // USB-D, LSB-D or CW
         if (abs(Math.round(dial * 1000) - rig.freqHz) > 50 || !Ic705.isIn(rm, rig)) Ic705.tune(dial, rm)
         if (dial >= 30_000.0 && rig.sql == 0) Ic705.setSquelch(uk.hamdigital.core.BandPlan.VHF_UHF_SQUELCH)
@@ -65,7 +68,7 @@ internal fun busyTransmitting(): Boolean = Ic705.cwSending.value || uk.hamdigita
 /** The radio's frequency and mode, then the mode's band chips. Returns nothing; the radio is the state. Opening the page
  *  tunes the radio to this mode's frequency on the band it is on (unless something is being sent). */
 @Composable
-fun RigBar(m: Mode, autoTune: Boolean = true) {
+fun RigBar(m: Mode, autoTune: Boolean = true, afterPttLock: @Composable RowScope.() -> Unit = {}) {
     val ctx = LocalContext.current
     val rig by Ic705.state.collectAsStateWithLifecycle() // the radio
     val pttLocked by PttLock.locked.collectAsStateWithLifecycle()
@@ -99,6 +102,7 @@ fun RigBar(m: Mode, autoTune: Boolean = true) {
             TextButton(onClick = { PttLock.toggle() }, contentPadding = PaddingValues(horizontal = 5.dp)) {
                 uk.hamdigital.ui.Text(if (pttLocked) "PTT锁" else "已解锁", color = if (pttLocked) Pal.Amber else Pal.Green, fontSize = 10.sp)
             }
+            afterPttLock()
             val rm = m.rigMode(rig.freqHz / 1000.0)    // right mode for this page (and band)?
             if (rig.mode.isNotEmpty() && !Ic705.isIn(rm, rig)) uk.hamdigital.ui.Text("  （需要 ${rm.label}）", color = Pal.Amber, fontSize = 13.sp)
             if (rig.tx) uk.hamdigital.ui.Text("  TX", color = Pal.Red, fontWeight = FontWeight.Bold, fontSize = 15.sp)                       // transmitting
@@ -107,7 +111,7 @@ fun RigBar(m: Mode, autoTune: Boolean = true) {
         } else {
             val khz = m.dialsKHz.first { it.first == picked }.second // tune by hand
             uk.hamdigital.ui.Text("调谐 %s MHz %s".format(if (khz % 1.0 != 0.0) "%.4f".format(khz / 1000.0) else "%.3f".format(khz / 1000.0), m.rigMode(khz).label), color = Pal.Text, fontSize = 15.sp, modifier = Modifier.weight(1f, false))
-            uk.hamdigital.ui.Text("  ${rig.message.ifEmpty { "IC-705 未连接" }}", color = Pal.Muted, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
+            uk.hamdigital.ui.Text("  ${rig.message.ifEmpty { "${Ic705.model.value.displayName} 未连接" }}", color = Pal.Muted, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
             if (rig.link == RigState.Link.NONE && Ic705.findDevice(ctx) != null) TextButton({ Ic705.connect(ctx) }) { uk.hamdigital.ui.Text("连接") } // plugged in but not open
         }
     }

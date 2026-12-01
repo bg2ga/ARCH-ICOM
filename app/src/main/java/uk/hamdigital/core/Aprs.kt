@@ -56,28 +56,40 @@ object Aprs {
         log.value = (listOf(h) + log.value).take(500)
         stations.value = stations.value + (h.src to h)
         if (h.lat != null && h.lon != null) places.value = places.value + ((h.name.ifBlank { h.src }) to h) // (an object or item goes on the map by its name)
-        if (h.toCall.isNotEmpty() && myCall.isNotEmpty() && h.toCall.equals(myCall, true) && !h.message.startsWith("ack") && !h.message.startsWith("rej"))
+        if (addressedToMe(h.toCall) && !h.message.startsWith("ack") && !h.message.startsWith("rej"))
             messages.value = (listOf(h) + messages.value).take(200)
     }
 
     private fun path() = if (baud.value < 600) "WIDE2-1" else "WIDE1-1,WIDE2-1" // (HF: one hop)
+
+    /** AX.25 source address with an APRS SSID (-1..-15). */
+    fun withSsid(call: String, ssid: Int): String {
+        val base = call.trim().uppercase().substringBefore('/').substringBefore('-')
+            .filter { it.isLetterOrDigit() }.take(6)
+        return if (base.isEmpty()) "" else "$base-${ssid.coerceIn(1, 15)}"
+    }
+
+    private fun addressedToMe(toCall: String): Boolean {
+        if (toCall.isEmpty() || myCall.isEmpty()) return false
+        return toCall.equals(myCall, true) || toCall.equals(myCall.substringBefore('-'), true)
+    }
 
     private fun ddmm(v: Double, deg: Int, pos: Char, neg: Char): String { // APRS's degrees and decimal minutes: 5130.75N / 00012.25W
         val a = Math.abs(v); val d = a.toInt(); val m = (a - d) * 60
         return "%0${deg}d%05.2f%c".format(d, m, if (v >= 0) pos else neg)
     }
 
-    /** Your position report (TNC2 text): from your [locator]'s middle, with [symbol] (table + code) and [comment];
-     *  "=" says you can take messages. Null without a callsign or locator. */
-    fun beacon(call: String, locator: String, symbol: String, comment: String): String? {
-        val ll = Locator.toLatLon(locator) ?: return null
-        if (call.isBlank()) return null
+    /** Your position report (TNC2 text): the phone fix, [symbol] (table + code), [comment] and APRS [ssid];
+     *  "=" says you can take messages. Null without a callsign or invalid coordinates. */
+    fun beacon(call: String, ssid: Int, latitude: Double, longitude: Double, symbol: String, comment: String): String? {
+        val source = withSsid(call, ssid); if (source.isEmpty()) return null
+        if (latitude !in -90.0..90.0 || longitude !in -180.0..180.0) return null
         val sym = symbol.padEnd(2, '-')
-        return "${call.uppercase()}>$TOCALL,${path()}:=${ddmm(ll.first, 2, 'N', 'S')}${sym[0]}${ddmm(ll.second, 3, 'E', 'W')}${sym[1]}${comment.take(40)}"
+        return "$source>$TOCALL,${path()}:=${ddmm(latitude, 2, 'N', 'S')}${sym[0]}${ddmm(longitude, 3, 'E', 'W')}${sym[1]}${comment.take(40)}"
     }
 
     /** A message to [to] (TNC2 text), numbered so the other station can acknowledge it. */
-    fun message(call: String, to: String, text: String): String = "${call.uppercase()}>$TOCALL,${path()}::${to.uppercase().padEnd(9).take(9)}:${text.take(67)}{${msgNo++}"
+    fun message(call: String, ssid: Int, to: String, text: String): String = "${withSsid(call, ssid)}>$TOCALL,${path()}::${to.uppercase().padEnd(9).take(9)}:${text.take(67)}{${msgNo++}"
 
     /** Send one frame (TNC2 text) through the radio. Null if it went (and it is added to the list heard as sent), else why not. */
     fun send(ctx: Context, call: String, tnc2: String, level: Double): String? {

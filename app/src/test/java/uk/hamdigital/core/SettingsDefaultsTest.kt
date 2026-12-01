@@ -15,5 +15,7 @@ class SettingsDefaultsTest {
         assertFalse(settings.externalPttBackground)
         assertFalse(settings.externalPttBroadcastEnabled)
         assertTrue(settings.externalPttBroadcastPackage.isEmpty())
+        assertTrue(settings.ft8Chinese)
+        org.junit.Assert.assertEquals(7, settings.aprsSsid)
     }
 }

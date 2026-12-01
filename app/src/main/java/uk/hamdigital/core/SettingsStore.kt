@@ -41,6 +41,8 @@ data class Settings(
     val wsprUpload: Boolean = false,
     val wsprDbm: Int = 37,
     val scopeRefreshFps: Int = 30,
+    val ft8Chinese: Boolean = true,
+    val aprsSsid: Int = 7,
     val savedChannels: String = "",
     val floatingPtt: Boolean = false,
     val bandMemory: String = "",
@@ -79,6 +81,8 @@ class SettingsStore(private val ctx: Context) {
     private val kWsprUp = booleanPreferencesKey("wspr_upload")
     private val kWsprDbm = intPreferencesKey("wspr_dbm")
     private val kScopeFps = intPreferencesKey("scope_refresh_fps")
+    private val kFt8Chinese = booleanPreferencesKey("ft8_chinese")
+    private val kAprsSsid = intPreferencesKey("aprs_ssid")
     private val kChannels = stringPreferencesKey("saved_channels")
     private val kFloatingPtt = booleanPreferencesKey("floating_ptt")
     private val kBandMemory = stringPreferencesKey("band_memory")
@@ -118,6 +122,8 @@ class SettingsStore(private val ctx: Context) {
         wsprUpload = this[kWsprUp] ?: false,
         wsprDbm = this[kWsprDbm] ?: 37,
         scopeRefreshFps = (this[kScopeFps] ?: 30).coerceIn(5, 30),
+        ft8Chinese = this[kFt8Chinese] ?: true,
+        aprsSsid = (this[kAprsSsid] ?: 7).coerceIn(1, 15),
         savedChannels = this[kChannels] ?: "",
         floatingPtt = this[kFloatingPtt] ?: false,
         bandMemory = this[kBandMemory] ?: "",
@@ -158,6 +164,8 @@ class SettingsStore(private val ctx: Context) {
         this[kWsprUp] = s.wsprUpload
         this[kWsprDbm] = s.wsprDbm
         this[kScopeFps] = s.scopeRefreshFps.coerceIn(5, 30)
+        this[kFt8Chinese] = s.ft8Chinese
+        this[kAprsSsid] = s.aprsSsid.coerceIn(1, 15)
         this[kChannels] = s.savedChannels
         this[kFloatingPtt] = s.floatingPtt
         this[kBandMemory] = s.bandMemory

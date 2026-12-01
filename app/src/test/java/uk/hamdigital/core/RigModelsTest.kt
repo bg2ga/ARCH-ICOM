@@ -22,10 +22,14 @@ class RigModelsTest {
         assertFalse(RigModels.IC7300MK2.hasSatelliteMode)
     }
 
-    @Test fun ic7300OriginalIsSelectableOnlyForUsbOrExternalGateway() {
-        assertFalse(RigModels.IC7300.hasLan)
+    @Test fun allGatewayProfilesAreSelectable() {
+        assertEquals(16, RigModels.selectableNetwork.size)
         assertTrue(RigModels.selectableNetwork.any { it.id == RigModels.IC7300.id })
         assertEquals("IC-7300", RigModels.IC7300.displayName)
+        assertTrue(RigModels.requiresGateway(RigModels.IC7100.id))
+        assertTrue(RigModels.requiresGateway(RigModels.IC7300.id))
+        assertFalse(RigModels.requiresGateway(RigModels.IC7610.id))
+        assertFalse(RigModels.requiresGateway(RigModels.IC9700.id))
     }
 
     @Test fun ic9700IsTheDualReceiverProfile() {
@@ -42,6 +46,7 @@ class RigModelsTest {
         assertEquals(11, BandPlan.presetsFor(RigModels.IC7300).size)
         assertEquals(3, BandPlan.presetsFor(RigModels.IC9700).size)
         assertTrue(BandPlan.presetsFor(RigModels.IC9700).all { it.label in setOf("2m", "70cm", "23cm/1.2G") })
+        assertEquals(6, BandPlan.presetsFor(RigModels.IC905).size)
     }
 
     @Test fun receiveAndTransmitRangesAreSeparate() {
@@ -61,5 +66,10 @@ class RigModelsTest {
         assertEquals(RigModels.IC7300MK2, RigModels.byCivAddress(0xB6))
         assertEquals(RigModels.IC9700, RigModels.byCivAddress(0xA2))
         assertNotNull(RigModels.byCivAddress(0x94))
+        assertNotNull(RigModels.byCivAddress(0x88))
+        assertNotNull(RigModels.byCivAddress(0x7A))
+        assertNotNull(RigModels.byCivAddress(0x98))
+        assertNotNull(RigModels.byCivAddress(0xAC))
+        assertNotNull(RigModels.byCivAddress(0x7C))
     }
 }

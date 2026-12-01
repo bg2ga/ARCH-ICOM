@@ -415,7 +415,7 @@ fun ControlScreen(vm: MainViewModel) {
         )
     }
 
-    ModeFrame("ARCH ICOM高级版", { vm.back() }, showBack = false, titleBadge = model.displayName, actions = {
+    ModeFrame("ARCH ICOM高级版", { vm.back() }, showBack = false, actions = {
         if (!gatewayConnection) {
             val powerColor = if (connected) Pal.Green else Pal.Red
             ArchPressable(onClick = { if (connected) powerOffAsk = true else vm.show(Screen.Connect) }, modifier = Modifier.size(38.dp), contentAlignment = Alignment.Center) {

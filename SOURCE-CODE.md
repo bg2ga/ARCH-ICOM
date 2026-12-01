@@ -1,11 +1,10 @@
 # 源码说明
 
-- 正式源码包：`ARCH-ICOM-Advanced-source-3.0.3.tar.gz`
-- 压缩包 SHA-256：`b6ef01073d81ff73173c094d64e57d23788b6e313b11de2ad67906f182e3588c`
-- 发布清单源码树 SHA-256：`0e3cfdb8b2eb7ddba60bd2742b5f408d845c25b6dbdd1bbb047c214fff18296c`
-- 应用版本：`3.0.3` / versionCode `44`
-- Application ID：`cn.arch.ic705remote`
+- 应用版本：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-Advanced-3.0.14-release-source\android-icom-advanced-full; Branch=advanced; Title=ARCH ICOM高级版 3.0.14; AppId=cn.arch.ic705remote; Version=3.0.14; Code=55; SourceHash=c1a0e0af4244efbdf4c88f448f5889fc6701196efe3af3aee53fc980c86897fe; SourceName=arch-icom-advanced-full-3.0.14.tar.gz; Notes=D:\CODEX\IC-705\android-icom-advanced-full\release-notes-3.0.14.md; Doc=RELEASE-3.0.14.md}.Version) / versionCode $(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-Advanced-3.0.14-release-source\android-icom-advanced-full; Branch=advanced; Title=ARCH ICOM高级版 3.0.14; AppId=cn.arch.ic705remote; Version=3.0.14; Code=55; SourceHash=c1a0e0af4244efbdf4c88f448f5889fc6701196efe3af3aee53fc980c86897fe; SourceName=arch-icom-advanced-full-3.0.14.tar.gz; Notes=D:\CODEX\IC-705\android-icom-advanced-full\release-notes-3.0.14.md; Doc=RELEASE-3.0.14.md}.Code)
+- Application ID：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-Advanced-3.0.14-release-source\android-icom-advanced-full; Branch=advanced; Title=ARCH ICOM高级版 3.0.14; AppId=cn.arch.ic705remote; Version=3.0.14; Code=55; SourceHash=c1a0e0af4244efbdf4c88f448f5889fc6701196efe3af3aee53fc980c86897fe; SourceName=arch-icom-advanced-full-3.0.14.tar.gz; Notes=D:\CODEX\IC-705\android-icom-advanced-full\release-notes-3.0.14.md; Doc=RELEASE-3.0.14.md}.AppId)
+- 正式源码包：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-Advanced-3.0.14-release-source\android-icom-advanced-full; Branch=advanced; Title=ARCH ICOM高级版 3.0.14; AppId=cn.arch.ic705remote; Version=3.0.14; Code=55; SourceHash=c1a0e0af4244efbdf4c88f448f5889fc6701196efe3af3aee53fc980c86897fe; SourceName=arch-icom-advanced-full-3.0.14.tar.gz; Notes=D:\CODEX\IC-705\android-icom-advanced-full\release-notes-3.0.14.md; Doc=RELEASE-3.0.14.md}.SourceName)
+- 源码包 SHA-256：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-Advanced-3.0.14-release-source\android-icom-advanced-full; Branch=advanced; Title=ARCH ICOM高级版 3.0.14; AppId=cn.arch.ic705remote; Version=3.0.14; Code=55; SourceHash=c1a0e0af4244efbdf4c88f448f5889fc6701196efe3af3aee53fc980c86897fe; SourceName=arch-icom-advanced-full-3.0.14.tar.gz; Notes=D:\CODEX\IC-705\android-icom-advanced-full\release-notes-3.0.14.md; Doc=RELEASE-3.0.14.md}.SourceHash)
 
-GitHub 分支在正式源码包基础上增加了 README、构建说明、安全说明和统一 `.gitignore`，因此 GitHub 自动生成的分支归档哈希会与原始源码包哈希不同。
+GitHub 分支在源码包基础上增加了 README、构建说明、安全说明和统一 .gitignore，因此分支归档哈希会与原始压缩包不同。
 
 本仓库不包含 APK、AAB、正式签名证书、签名密码、API Token 或用户配置。
