@@ -1,10 +1,9 @@
 # 源码说明
 
-- 应用版本：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-Hytera-1.0.10-release-source; Branch=hytera; Title=ARCH-ICOM 海能达版 1.0.10-HYTERA; AppId=cn.arch.icom.hytera; Version=1.0.10-HYTERA; Code=11; SourceHash=eb154a0d89ea083c9fe01bed3c856c5e131c263b0dd59190666db6629ad9e445; SourceName=ARCH-ICOM-Hytera-source-1.0.10-HYTERA.tar.gz; Notes=D:\CODEX\IC-705\release\ARCH-ICOM-Hytera-1.0.10-HYTERA\notes.md; Doc=RELEASE-1.0.10-HYTERA.md}.Version) / versionCode $(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-Hytera-1.0.10-release-source; Branch=hytera; Title=ARCH-ICOM 海能达版 1.0.10-HYTERA; AppId=cn.arch.icom.hytera; Version=1.0.10-HYTERA; Code=11; SourceHash=eb154a0d89ea083c9fe01bed3c856c5e131c263b0dd59190666db6629ad9e445; SourceName=ARCH-ICOM-Hytera-source-1.0.10-HYTERA.tar.gz; Notes=D:\CODEX\IC-705\release\ARCH-ICOM-Hytera-1.0.10-HYTERA\notes.md; Doc=RELEASE-1.0.10-HYTERA.md}.Code)
-- Application ID：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-Hytera-1.0.10-release-source; Branch=hytera; Title=ARCH-ICOM 海能达版 1.0.10-HYTERA; AppId=cn.arch.icom.hytera; Version=1.0.10-HYTERA; Code=11; SourceHash=eb154a0d89ea083c9fe01bed3c856c5e131c263b0dd59190666db6629ad9e445; SourceName=ARCH-ICOM-Hytera-source-1.0.10-HYTERA.tar.gz; Notes=D:\CODEX\IC-705\release\ARCH-ICOM-Hytera-1.0.10-HYTERA\notes.md; Doc=RELEASE-1.0.10-HYTERA.md}.AppId)
-- 正式源码包：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-Hytera-1.0.10-release-source; Branch=hytera; Title=ARCH-ICOM 海能达版 1.0.10-HYTERA; AppId=cn.arch.icom.hytera; Version=1.0.10-HYTERA; Code=11; SourceHash=eb154a0d89ea083c9fe01bed3c856c5e131c263b0dd59190666db6629ad9e445; SourceName=ARCH-ICOM-Hytera-source-1.0.10-HYTERA.tar.gz; Notes=D:\CODEX\IC-705\release\ARCH-ICOM-Hytera-1.0.10-HYTERA\notes.md; Doc=RELEASE-1.0.10-HYTERA.md}.SourceName)
-- 源码包 SHA-256：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-Hytera-1.0.10-release-source; Branch=hytera; Title=ARCH-ICOM 海能达版 1.0.10-HYTERA; AppId=cn.arch.icom.hytera; Version=1.0.10-HYTERA; Code=11; SourceHash=eb154a0d89ea083c9fe01bed3c856c5e131c263b0dd59190666db6629ad9e445; SourceName=ARCH-ICOM-Hytera-source-1.0.10-HYTERA.tar.gz; Notes=D:\CODEX\IC-705\release\ARCH-ICOM-Hytera-1.0.10-HYTERA\notes.md; Doc=RELEASE-1.0.10-HYTERA.md}.SourceHash)
+- 应用：ARCH-ICOM 海能达版
+- 版本：`1.0.11-HYTERA` / versionCode `12`
+- Application ID：`cn.arch.icom.hytera`
+- 正式源码包：`ARCH-ICOM-Hytera-source-1.0.11-HYTERA.tar.gz`
+- SHA-256：`ef3bbb0f6517bbac501253f59b0eed255808bdd30281360c4653b54a685eff4a`
 
-正式源码包缺少 pp/build.gradle.kts 时，GitHub 版本已从同次发布构建工作区补回并验证版本号。GitHub 分支还增加了 README、构建说明、安全说明和统一 .gitignore。
-
-本仓库不包含 APK、AAB、正式签名证书、签名密码、API Token 或用户配置。
+正式源码包未包含 Gradle Wrapper 启动脚本，GitHub 分支保留同项目已有 Wrapper。仓库不包含 APK、AAB、签名密钥、密码或用户配置。

@@ -67,11 +67,11 @@ internal fun transientBackgroundNetworkError(background: Boolean, message: Strin
         lower.contains("ehostunreach") || lower.contains("no route to host")
 }
 
-internal fun chooseNetworkRoute(onVpn: Boolean, hasWifi: Boolean, hasDefault: Boolean, tryAlternate: Boolean): NetworkRoutePreference =
+internal fun chooseNetworkRoute(local: Boolean, onVpn: Boolean, hasWifi: Boolean, hasDefault: Boolean, tryAlternate: Boolean): NetworkRoutePreference =
     when {
-        onVpn && hasDefault -> NetworkRoutePreference.DEFAULT
-        hasWifi && !tryAlternate -> NetworkRoutePreference.WIFI
-        hasDefault -> NetworkRoutePreference.DEFAULT
+        !hasDefault -> NetworkRoutePreference.WIFI
+        !local || onVpn -> NetworkRoutePreference.DEFAULT
+        tryAlternate && hasWifi -> NetworkRoutePreference.DEFAULT
         hasWifi -> NetworkRoutePreference.WIFI
         else -> NetworkRoutePreference.DEFAULT
     }
@@ -121,7 +121,6 @@ object IcomNet {
     @Volatile private var activeRouteUsesWifi = false
     @Volatile private var activeNetwork: Network? = null
     @Volatile private var mobileNetwork: Network? = null
-    @Volatile private var wifiPreferenceUntilMs = 0L
     @Volatile private var authRetryNotBeforeMs = 0L
     private val networkCallbackLock = Any()
     private val networkCallbacks = ArrayList<ConnectivityManager.NetworkCallback>()
@@ -188,7 +187,6 @@ object IcomNet {
         val effective = effectiveIcomPorts(modelId, port, civPort, audioPort)
         target = Target(ip.trim(), effective.control, user, password, effective.serial, effective.audio, generation, gateway)
         retries = 0; nextTryMs = 0; retryPaused = false
-        wifiPreferenceUntilMs = System.currentTimeMillis() + 10_000L
         authRetryNotBeforeMs = 0L
         uk.hamdigital.RadioService.linkTargetChanged(true)
         watchWifi(ctx.applicationContext)
@@ -320,7 +318,6 @@ object IcomNet {
         val wifiCallback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 wifi = network
-                wifiPreferenceUntilMs = 0L
                 kickOpenForNetwork(resetBackoff = true)
             }
             override fun onLost(network: Network) {
@@ -441,16 +438,11 @@ object IcomNet {
         val hasDefault = defaultNetwork != null || mobile != null
         val alternate = wifiNetwork != null && (mobile != null || defaultNetwork != wifiNetwork)
         val tryAlternate = retries % 2 == 1 && alternate
-        if (wifiNetwork == null && System.currentTimeMillis() < wifiPreferenceUntilMs) {
-            status.value = "正在优先等待 Wi-Fi 网络就绪…"
-            scheduleRetry(fast = true)
-            return
-        }
-        val preference = chooseNetworkRoute(onVpn, wifiNetwork != null, hasDefault, tryAlternate)
+        val preference = chooseNetworkRoute(local, onVpn, wifiNetwork != null, hasDefault, tryAlternate)
         val w = when {
             preference == NetworkRoutePreference.WIFI -> wifiNetwork ?: defaultNetwork ?: mobile
-            onVpn -> defaultNetwork
-            else -> mobile ?: defaultNetwork ?: wifiNetwork
+            onVpn -> defaultNetwork ?: mobile ?: wifiNetwork
+            else -> defaultNetwork ?: mobile ?: wifiNetwork
         }
         if (w == null) {
             status.value = if (local) "等待对讲机 Wi-Fi、VPN 或可用网络" else "等待对讲机网络就绪"
@@ -552,7 +544,6 @@ object IcomNet {
                     retries = 0
                     authRetryNotBeforeMs = System.currentTimeMillis() + 120_000L
                     nextTryMs = authRetryNotBeforeMs
-                    wifiPreferenceUntilMs = 0L
                     status.value = msg + "；APP 会在 2 分钟后自动重试"
                 } else if (msg.contains("拒绝传输会话") || msg.contains("0x50")) {
                     scheduleRetry(fast = true)
