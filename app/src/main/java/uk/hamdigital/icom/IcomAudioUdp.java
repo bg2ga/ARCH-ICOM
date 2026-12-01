@@ -209,9 +209,9 @@ public class IcomAudioUdp extends AudioUdp {
     // packets are held briefly in sequence order; a missing one is asked for again (a retransmit request, type 0x01 with
     // its sequence number); if it has still not come when its turn is up (RX_HOLD packets later), its 20 ms is filled
     // with silence, so everything after it keeps its time.
-    private static final int RX_HOLD = 5;                        // packets held for a missing one (about 100 ms)
+    private static final int RX_HOLD = 10;                       // packets held for a missing one before cellular jitter is filled
     private final java.util.TreeMap<Integer, byte[]> rxHeld = new java.util.TreeMap<>(); // waiting, by distance from rxNext
-    private final java.util.HashSet<Integer> rxAsked = new java.util.HashSet<>(); // sequence numbers asked for again
+    private final java.util.HashMap<Integer, Long> rxAsked = new java.util.HashMap<>(); // sequence -> last retransmit request
     private int rxNext = -1;                                     // the sequence number due next (-1: not yet known)
     private int rxLastLen = 0;                                   // a packet's audio bytes (for a silent one)
     public volatile long rxPackets, rxLost, rxRecovered, rxLate;  // counts: received, filled with silence, recovered by asking, too late (dropped)
@@ -223,7 +223,7 @@ public class IcomAudioUdp extends AudioUdp {
         int d = (seq - rxNext) & 0xFFFF;                         // how far ahead of the one due
         if (d >= 0x8000) { rxLate++; return; }                   // behind: already played (or filled) - dropped
         if (d > 200) { rxFlush(); rxNext = seq; d = 0; }         // a big jump (the stream restarted): start again from here
-        if (rxAsked.remove(seq)) rxRecovered++;
+        if (rxAsked.remove(seq) != null) rxRecovered++;
         rxHeld.put(d, audio);
         rxRelease();
     }
@@ -233,10 +233,16 @@ public class IcomAudioUdp extends AudioUdp {
             byte[] next = rxHeld.remove(0);
             if (next == null) {                                  // the one due is missing
                 int newest = rxHeld.lastKey();
-                for (int k = 0; k < newest; k++) {               // ask for each missing one, once
+                long now = System.currentTimeMillis();
+                for (int k = 0; k < newest; k++) {               // ask again every 80 ms on mobile links
                     int s = (rxNext + k) & 0xFFFF;
-                    if (!rxHeld.containsKey(k) && rxAsked.add(s))
-                        sendUntrackedPacket(IComPacketTypes.ControlPacket.toBytes(IComPacketTypes.CMD_RETRANSMIT, (short) s, localId, remoteId));
+                    if (!rxHeld.containsKey(k)) {
+                        Long askedAt = rxAsked.get(s);
+                        if (askedAt == null || now - askedAt >= 80L) {
+                            sendUntrackedPacket(IComPacketTypes.ControlPacket.toBytes(IComPacketTypes.CMD_RETRANSMIT, (short) s, localId, remoteId));
+                            rxAsked.put(s, now);
+                        }
+                    }
                 }
                 if (newest < RX_HOLD) return;                    // wait for it a little
                 next = new byte[rxLastLen]; rxLost++;            // too long: its time in silence

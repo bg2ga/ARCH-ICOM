@@ -1,10 +1,8 @@
 # 源码说明
 
-- 应用版本：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-1.2.6-release-source; Branch=main; Title=ARCH-ICOM 1.2.6; AppId=cn.arch.arch705.basic; Version=1.2.6; Code=18; SourceHash=8b5663eba2e4b1d6bd3119761ed549377354969734b705e6611b730bfbe3137c; SourceName=ARCH-ICOM-source-1.2.6.tar.gz; Notes=D:\CODEX\IC-705\release\ARCH-ICOM-1.2.6\notes.md; Doc=RELEASE-1.2.6.md}.Version) / versionCode $(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-1.2.6-release-source; Branch=main; Title=ARCH-ICOM 1.2.6; AppId=cn.arch.arch705.basic; Version=1.2.6; Code=18; SourceHash=8b5663eba2e4b1d6bd3119761ed549377354969734b705e6611b730bfbe3137c; SourceName=ARCH-ICOM-source-1.2.6.tar.gz; Notes=D:\CODEX\IC-705\release\ARCH-ICOM-1.2.6\notes.md; Doc=RELEASE-1.2.6.md}.Code)
-- Application ID：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-1.2.6-release-source; Branch=main; Title=ARCH-ICOM 1.2.6; AppId=cn.arch.arch705.basic; Version=1.2.6; Code=18; SourceHash=8b5663eba2e4b1d6bd3119761ed549377354969734b705e6611b730bfbe3137c; SourceName=ARCH-ICOM-source-1.2.6.tar.gz; Notes=D:\CODEX\IC-705\release\ARCH-ICOM-1.2.6\notes.md; Doc=RELEASE-1.2.6.md}.AppId)
-- 正式源码包：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-1.2.6-release-source; Branch=main; Title=ARCH-ICOM 1.2.6; AppId=cn.arch.arch705.basic; Version=1.2.6; Code=18; SourceHash=8b5663eba2e4b1d6bd3119761ed549377354969734b705e6611b730bfbe3137c; SourceName=ARCH-ICOM-source-1.2.6.tar.gz; Notes=D:\CODEX\IC-705\release\ARCH-ICOM-1.2.6\notes.md; Doc=RELEASE-1.2.6.md}.SourceName)
-- 源码包 SHA-256：$(@{Root=D:\CODEX\GitHub发布工作区\ARCH-ICOM-1.2.6-release-source; Branch=main; Title=ARCH-ICOM 1.2.6; AppId=cn.arch.arch705.basic; Version=1.2.6; Code=18; SourceHash=8b5663eba2e4b1d6bd3119761ed549377354969734b705e6611b730bfbe3137c; SourceName=ARCH-ICOM-source-1.2.6.tar.gz; Notes=D:\CODEX\IC-705\release\ARCH-ICOM-1.2.6\notes.md; Doc=RELEASE-1.2.6.md}.SourceHash)
+- 应用：ARCH-ICOM 1.2.7
+- 版本：1.2.7 / versionCode 19
+- Application ID：cn.arch.arch705.basic
+- 源码包 SHA-256：541c9c8ed471928a97c78602bc1165b3a663e0c63ea9bd253bab218adf9b1896
 
-正式源码包缺少 pp/build.gradle.kts 时，GitHub 版本已从同次发布构建工作区补回并验证版本号。GitHub 分支还增加了 README、构建说明、安全说明和统一 .gitignore。
-
-本仓库不包含 APK、AAB、正式签名证书、签名密码、API Token 或用户配置。
+GitHub 分支保留 Gradle Wrapper。正式源码包缺少构建文件时，已从同次构建工作区补回。仓库不包含 APK、AAB、签名密钥、密码或用户配置。
