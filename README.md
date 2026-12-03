@@ -1,4 +1,4 @@
-# ARCH ICOM高级版 3.2.0
+# ARCH ICOM高级版 3.2.5
 
 ARCH ICOM 远程控制客户端。
 
@@ -6,21 +6,22 @@ ARCH ICOM 远程控制客户端。
 
 - Git 分支：`advanced`
 - Application ID：`cn.arch.ic705remote`
-- 当前版本：`3.2.0 / versionCode 64`
-- 正式源码包 SHA-256：`ac0acbf738f3853b8c1403546868f63a309289038f1ba575a1af4fdfffb9293f`
-- APK SHA-256：`c2855162fdd64347b5f1d7f13c1c73b4a0664f67a99c271ce281ebd48f8c58b2`
+- 当前版本：`3.2.5 / versionCode 69`
+- 正式源码包 SHA-256：`d633184e4d1da8f139edcd1c2dbedf85ffaabfe6142eb1a338523209b2240ae4`
+- APK SHA-256：`1e97345bd53d8542474dba12f43330cca78d12560dde0b402266ad2f83d1d6be`
 
 ## 本版更新
 
-- 连接前释放上次异常会话，减少断电、切网或异常退出后的等待。
-- 冷开机保持快速重试，并按实际 CI-V 地址自动识别电台。
-- 重建业余卫星功能，覆盖上行预置、下行恢复、多过境和云台控制。
+- 新增按住发射/点按发射两种发射方式。
+- 修复 IC-7300 官方 RS-BA1 网关第二句没有语音。
+- 停止发射时显式清理 TX 流和 PTT 状态。
+- 频谱顶部功能改为单行紧凑布局。
 
 ## 构建
 
 `./gradlew clean testDebugUnitTest lintDebug assembleRelease`
 
-正式签名材料不包含在仓库中。详细说明见 `BUILD-INSTRUCTIONS.md` 和 `docs/RELEASE-3.2.0.md`。
+正式签名材料不包含在仓库中。详细说明见 `BUILD-INSTRUCTIONS.md` 和 `docs/RELEASE-3.2.5.md`。
 
 ## 许可
 

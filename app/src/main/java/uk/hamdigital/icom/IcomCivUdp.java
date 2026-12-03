@@ -15,11 +15,14 @@ import java.util.TimerTask;
 public class IcomCivUdp extends IcomUdpBase{
     private static final String TAG="IcomCivUdp";
     public byte civAddress=(byte)0xA4;
+    /** True only after a capabilities/status packet supplied the real CI-V address. */
+    public volatile boolean civAddressKnown=false;
     public boolean supportTX=true;
     public short civSeq=0;
 
     public synchronized void setCivAddress(int address) {
         civAddress=(byte)(address & 0xff);
+        civAddressKnown=(address & 0xff) != 0;
     }
 
 

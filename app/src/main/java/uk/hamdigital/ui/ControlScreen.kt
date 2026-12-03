@@ -830,6 +830,12 @@ private fun VfoFrequencyCell(
     onFrequency: () -> Unit,
     onMode: () -> Unit,
 ) {
+    val frequency = if (hz > 0) formatHz(hz) else "--.---.---"
+    val frequencySize = when {
+        frequency.length >= 13 -> 12.sp
+        frequency.length >= 11 -> 14.sp
+        else -> 16.sp
+    }
     Row(
         modifier.height(56.dp).clip(RoundedCornerShape(8.dp))
             .background(if (selected) Pal.Surface2 else Pal.Surface1)
@@ -838,31 +844,19 @@ private fun VfoFrequencyCell(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(
-            Modifier.weight(1f).height(46.dp).clip(RoundedCornerShape(4.dp))
+        Column(
+            Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp))
                 .clickable(enabled = frequencyEntryEnabled) { if (selected) onFrequency() else onSelect() }
                 .padding(horizontal = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.Center,
         ) {
-            uk.hamdigital.ui.Text(label, color = Pal.Muted, fontSize = 7.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
-            uk.hamdigital.ui.Text(
-                if (hz > 0) formatHz(hz) else "--.---.---",
-                color = if (selected) Color.White else Pal.Muted,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 16.sp,
-                letterSpacing = (-0.7).sp,
-                maxLines = 1,
-            )
+            uk.hamdigital.ui.Text(label, color = Pal.Muted, fontSize = 7.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+            uk.hamdigital.ui.Text(frequency, color = if (selected) Color.White else Pal.Muted, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = frequencySize, letterSpacing = (-0.8).sp, maxLines = 1, softWrap = false)
         }
         ArchPressable(onClick = onMode, enabled = enabled, modifier = Modifier.width(37.dp).height(28.dp), contentAlignment = Alignment.Center) {
-            Box(
-                Modifier.fillMaxSize().clip(RoundedCornerShape(3.dp))
-                    .background(Pal.IcomBlue)
-                    .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(3.dp)),
-                contentAlignment = Alignment.Center,
-            ) { uk.hamdigital.ui.Text(mode.ifBlank { "—" }, color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(3.dp)).background(Pal.IcomBlue).border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(3.dp)), contentAlignment = Alignment.Center) {
+                uk.hamdigital.ui.Text(mode.ifBlank { "—" }, color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+            }
         }
     }
 }

@@ -520,6 +520,12 @@ private fun AudioSection(vm: MainViewModel, s: uk.hamdigital.core.Settings) {
         if (enabled) RadioService.start(ctx)
     }
     GroupTitle("发射")
+    uk.hamdigital.ui.Text("发射方式", color = Pal.Text, fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+    Row(Modifier.fillMaxWidth().padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilterChip(s.pttMode != "toggle", { vm.updateSettings { it.copy(pttMode = "hold") } }, { uk.hamdigital.ui.Text("按住发射", fontSize = 11.sp) }, modifier = Modifier.weight(1f))
+        FilterChip(s.pttMode == "toggle", { vm.updateSettings { it.copy(pttMode = "toggle") } }, { uk.hamdigital.ui.Text("点按发射", fontSize = 11.sp) }, modifier = Modifier.weight(1f))
+    }
+    uk.hamdigital.ui.Text(if (s.pttMode == "toggle") "点一下 PTT 开始发射，再点一下停止。" else "按住 PTT 发射，松手停止。", color = Pal.Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 3.dp))
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val accessibilityEnabled = ArchFloatingPttService.isEnabled(ctx)
     val overlayPermission = ArchOverlayService.canDraw(ctx)

@@ -29,6 +29,7 @@ data class Settings(
     val civAddr: Int = 0xA4,
     val txLevel: Int = 30,
     val txOk: Boolean = false,
+    val pttMode: String = "hold",
     val wifiIp: String = "",
     val wifiPort: Int = 50001,
     val wifiCivPort: Int = 50002,
@@ -69,6 +70,7 @@ class SettingsStore(private val ctx: Context) {
     private val kCiv = intPreferencesKey("civ_address")
     private val kTxLevel = intPreferencesKey("tx_level")
     private val kTxOk = booleanPreferencesKey("tx_ok")
+    private val kPttMode = stringPreferencesKey("ptt_mode")
     private val kWIp = stringPreferencesKey("wifi_ip")
     private val kWPort = intPreferencesKey("wifi_port")
     private val kWCiv = intPreferencesKey("wifi_civ_port")
@@ -110,6 +112,7 @@ class SettingsStore(private val ctx: Context) {
         civAddr = this[kCiv] ?: 0xA4,
         txLevel = this[kTxLevel] ?: 30,
         txOk = this[kTxOk] ?: false,
+        pttMode = if ((this[kPttMode] ?: "hold") == "toggle") "toggle" else "hold",
         wifiIp = this[kWIp] ?: "",
         wifiPort = this[kWPort] ?: 50001,
         wifiCivPort = this[kWCiv] ?: 50002,
@@ -152,6 +155,7 @@ class SettingsStore(private val ctx: Context) {
         this[kCiv] = s.civAddr
         this[kTxLevel] = s.txLevel
         this[kTxOk] = s.txOk
+        this[kPttMode] = if (s.pttMode == "toggle") "toggle" else "hold"
         this[kWIp] = s.wifiIp.trim()
         this[kWPort] = s.wifiPort
         this[kWCiv] = s.wifiCivPort
