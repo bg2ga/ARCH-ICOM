@@ -1,8 +1,8 @@
 # 源码说明
 
-- 应用：ARCH-ICOM 1.2.7
-- 版本：1.2.7 / versionCode 19
+- 应用：ARCH-ICOM 1.2.13
+- 版本：1.2.13 / versionCode 25
 - Application ID：cn.arch.arch705.basic
-- 源码包 SHA-256：541c9c8ed471928a97c78602bc1165b3a663e0c63ea9bd253bab218adf9b1896
+- 源码包 SHA-256：03b7bc394e17f5f07924916e173f036205c6fc9a30dceb8fc3e4b97d24676e18
 
-GitHub 分支保留 Gradle Wrapper。正式源码包缺少构建文件时，已从同次构建工作区补回。仓库不包含 APK、AAB、签名密钥、密码或用户配置。
+GitHub 分支保留 Gradle Wrapper。仓库不包含 APK、AAB、签名密钥、密码或用户配置。

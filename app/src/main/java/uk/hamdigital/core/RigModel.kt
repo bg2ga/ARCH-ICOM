@@ -21,6 +21,8 @@ data class RigModel(
     val compMeterMaxDb: Float,
     val hasAtu: Boolean,
     val hasSatelliteMode: Boolean,
+    val satelliteCapable: Boolean = false,
+    val satelliteFullDuplex: Boolean = false,
     val receivedRanges: List<LongRange> = listOf(minHz..maxHz),
     val txRanges: List<LongRange> = emptyList(),
     val atuMaxHz: Long = 0L,
@@ -84,6 +86,8 @@ object RigModels {
         atuMaxHz: Long = 54_000_000L,
         hasDstar: Boolean = false,
         hasSatelliteMode: Boolean = false,
+        satelliteCapable: Boolean = false,
+        satelliteFullDuplex: Boolean = false,
         hasWfm: Boolean = false,
         hasDualWatch: Boolean = false,
     ) = RigModel(
@@ -92,7 +96,8 @@ object RigModels {
         receivers = receivers, minHz = 30_000L, maxHz = maxHz,
         bandLabels = bandLabels, modeLabels = modeLabels,
         powerMeterMaxW = powerMeterMaxW, currentMeterMaxA = currentMeterMaxA, compMeterMaxDb = 30f,
-        hasAtu = hasAtu, hasSatelliteMode = hasSatelliteMode, atuMaxHz = atuMaxHz,
+        hasAtu = hasAtu, hasSatelliteMode = hasSatelliteMode, satelliteCapable = satelliteCapable,
+        satelliteFullDuplex = satelliteFullDuplex, atuMaxHz = atuMaxHz,
         receivedRanges = receivedRanges, txRanges = txRanges, powerLimits = powerLimits,
         hasDualWatch = hasDualWatch, hasWfm = hasWfm, hasDstar = hasDstar,
     )
@@ -122,6 +127,8 @@ object RigModels {
         compMeterMaxDb = 30f,
         hasAtu = true,
         hasSatelliteMode = false,
+        satelliteCapable = true,
+        satelliteFullDuplex = false,
         atuMaxHz = 54_000_000L,
         powerLimits = listOf(PowerLimit(30_000L, 470_000_000L, 10f)),
         hasWfm = true,
@@ -175,6 +182,8 @@ object RigModels {
         compMeterMaxDb = 25.5f,
         hasAtu = false,
         hasSatelliteMode = true,
+        satelliteCapable = true,
+        satelliteFullDuplex = true,
         powerLimits = listOf(
             PowerLimit(144_000_000L, 148_000_000L, 100f),
             PowerLimit(430_000_000L, 450_000_000L, 75f),
@@ -216,7 +225,7 @@ object RigModels {
         receivedRanges = listOf(30_000L..74_800_000L, 144_000_000L..148_000_000L, 430_000_000L..450_000_000L),
         txRanges = HF_TX_RANGES + listOf(144_000_000L..148_000_000L, 430_000_000L..450_000_000L),
         powerLimits = listOf(PowerLimit(30_000L, 74_800_000L, 100f), PowerLimit(144_000_000L, 148_000_000L, 50f), PowerLimit(430_000_000L, 450_000_000L, 50f)),
-        hasDstar = true,
+        hasDstar = true, satelliteCapable = true,
     )
     val IC7200 = hfModel("ic7200", "IC-7200", 0x76)
     val IC7410 = hfModel("ic7410", "IC-7410", 0x80)
@@ -234,7 +243,7 @@ object RigModels {
         bandLabels = listOf("2m", "70cm", "23cm/1.2G", "2.4G", "5.6G", "10G"),
         modeLabels = listOf("FM", "WFM", "DV", "DD", "USB", "CW"),
         powerMeterMaxW = 10f, currentMeterMaxA = 10f, compMeterMaxDb = 30f,
-        hasAtu = false, hasSatelliteMode = false,
+        hasAtu = false, hasSatelliteMode = false, satelliteCapable = true, satelliteFullDuplex = false,
         receivedRanges = listOf(144_000_000L..148_000_000L, 430_000_000L..450_000_000L, 1_240_000_000L..1_300_000_000L, 2_400_000_000L..2_500_000_000L, 5_650_000_000L..5_925_000_000L, 10_000_000_000L..10_500_000_000L),
         txRanges = listOf(144_000_000L..148_000_000L, 430_000_000L..450_000_000L, 1_240_000_000L..1_300_000_000L, 2_400_000_000L..2_500_000_000L, 5_650_000_000L..5_925_000_000L, 10_000_000_000L..10_500_000_000L),
         powerLimits = listOf(PowerLimit(144_000_000L, 10_500_000_000L, 10f)),
@@ -247,7 +256,7 @@ object RigModels {
         receivedRanges = listOf(30_000L..74_800_000L, 144_000_000L..148_000_000L, 430_000_000L..450_000_000L),
         txRanges = HF_TX_RANGES + listOf(144_000_000L..148_000_000L, 430_000_000L..450_000_000L),
         powerLimits = listOf(PowerLimit(30_000L, 74_800_000L, 100f), PowerLimit(144_000_000L, 148_000_000L, 50f), PowerLimit(430_000_000L, 450_000_000L, 50f)),
-        hasDstar = true, hasSatelliteMode = true,
+        hasDstar = true, hasSatelliteMode = true, satelliteCapable = true, satelliteFullDuplex = false,
     )
 
     val selectableNetwork = listOf(IC705, IC7100, IC7200, IC7300, IC7300MK2, IC7410, IC7600, IC7610, IC7700, IC7760, IC7800, IC7850, IC7851, IC905, IC9100, IC9700)

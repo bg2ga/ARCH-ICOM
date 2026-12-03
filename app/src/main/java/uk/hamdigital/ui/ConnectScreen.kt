@@ -75,9 +75,14 @@ fun ConnectScreen(vm: MainViewModel) {
     LaunchedEffect(rig.link, authAcceptedGeneration, authenticatedGeneration, pendingProfile, pendingGeneration, profileSaveFailed, proceedWithoutSavedProfile, suppressAutoNavigation) {
         val pending = pendingProfile
         val detectedModel = Ic705.model.value.id
-        val profile = if (pending != null && pending.model == RigModels.AUTO && detectedModel != RigModels.AUTO)
+        val profile = if (pending != null && detectedModel != RigModels.AUTO && detectedModel != pending.model)
             pending.copy(model = detectedModel) else pending
-        if (profile != null) modelId = profile.model
+        if (profile != null) {
+            modelId = profile.model
+            if (saved.rigModel != profile.model) {
+                vm.updateSettings { it.copy(rigModel = profile.model) }
+            }
+        }
         if (profile != null && pendingGeneration > 0L && authAcceptedGeneration == pendingGeneration &&
             pendingSavedGeneration != pendingGeneration) {
             val ok = withContext(Dispatchers.IO) { RadioProfiles.save(ctx, profile) }
