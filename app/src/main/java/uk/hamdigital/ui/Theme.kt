@@ -254,7 +254,7 @@ fun CompactField(
 fun HamDigitalTheme(content: @Composable () -> Unit) {
     val d = LocalDensity.current
     CompositionLocalProvider(
-        LocalDensity provides Density(d.density, d.fontScale.coerceAtMost(1.3f)),
+        LocalDensity provides Density(d.density, d.fontScale.coerceAtMost(1f)),
         LocalMinimumInteractiveComponentSize provides 0.dp,
     ) { ThemeInner(content) }
 }

@@ -76,6 +76,9 @@ internal fun chooseNetworkRoute(local: Boolean, onVpn: Boolean, hasWifi: Boolean
         else -> NetworkRoutePreference.DEFAULT
     }
 
+internal fun usableDetectedCivAddress(known: Boolean, address: Int): Boolean =
+    known && address in 1..0xFE
+
 object IcomNet {
     private const val TAG = "IcomNet"                 // logcat tag
     @Volatile var rig: IComWifiRig? = null; private set // the connection, while open
@@ -765,34 +768,18 @@ object IcomNet {
     }
 
     /**
-     * Trust the CI-V address in the authenticated LAN handshake, even when the user selected a
-     * different profile. If the actual radio needs a different gateway/direct path, close the
-     * provisional transport and reopen once with ports that match the detected model.
+     * Apply a detected CI-V model only when the capability packet actually supplied it.
+     * The transport path (direct or RS-BA1 gateway) is a user/server decision and must not
+     * be changed from the radio model alone, otherwise a gateway can be torn down in a loop.
      */
     private fun alignDetectedModel(t: Target, r: IComWifiRig): Boolean {
-        val address = (r.controlUdp?.civUdp?.civAddress?.toInt() ?: 0) and 0xFF
-        if (address == 0) return true
+        val civ = r.controlUdp?.civUdp ?: return true
+        val address = civ.civAddress.toInt() and 0xFF
+        if (!usableDetectedCivAddress(civ.civAddressKnown, address)) return true
         Ic705.applyDetectedCivAddress(address)
-        r.controlUdp?.civUdp?.setCivAddress(address)
-        val detected = Ic705.model.value
-        val correctedGateway = uk.hamdigital.core.RigModels.requiresGateway(detected.id)
-        if (correctedGateway == t.gatewayMode) return true
-        val ports = effectiveIcomPorts(detected.id, t.port, t.civPort, t.audioPort)
-        val corrected = t.copy(
-            port = ports.control,
-            civPort = ports.serial,
-            audioPort = ports.audio,
-            gatewayMode = correctedGateway,
-        )
-        target = corrected
-        status.value = "已自动识别 " + detected.displayName + "，正在切换为" +
-            (if (correctedGateway) "RS-BA1 网关" else "直连") + "模式…"
-        close(
-            "正在重新建立匹配 " + detected.displayName + " 的传输通道",
-            then = { if (target?.generation == t.generation) kickOpenNow() },
-            expectedGeneration = t.generation,
-        )
-        return false
+        Log.d(TAG, "detected radio CI-V=0x" + Integer.toHexString(address) +
+            " model=" + Ic705.model.value.displayName + " gateway=" + t.gatewayMode)
+        return true
     }
 
     private fun markLoggedIn(t: Target, r: IComWifiRig, message: String) {
@@ -1087,10 +1074,16 @@ object IcomNet {
         val r = rig ?: return false
         return !closing && target != null && loggedIn && civReady(r)
     }
-    /** PTT may key only after the radio reported its ports and the audio stream has delivered a packet. */
+    /** The control and audio transport is established; no recent RX packet is required for a later PTT. */
+    fun transmitPathReady(): Boolean {
+        val r = rig ?: return false
+        return !closing && target != null && loggedIn && civReady(r) && audioReady(r)
+    }
+
+    /** Receive audio is both established and currently fresh. */
     fun txAudioReady(): Boolean {
         val r = rig ?: return false
-        return !closing && target != null && loggedIn && civReady(r) && audioReady(r) && audioFresh(r)
+        return transmitPathReady() && audioFresh(r)
     }
     /** Frequency, mode and the core level parameters must be read back before PTT can key. */
     fun radioStateReady(): Boolean {
@@ -1319,15 +1312,15 @@ object IcomNet {
     /** Transmit audio: 12 kHz floats, -1..1, sent in real time by the protocol code (20 ms packets). */
     fun sendAudio(samples: FloatArray): Boolean {
         val r = rig ?: return false
-        if (!txAudioReady()) return false
+        if (!transmitPathReady()) return false
         return runCatching { r.sendWaveData(samples) }.isSuccess
     }
     fun oneShotActive(): Boolean = (rig?.controlUdp?.audioUdp as? uk.hamdigital.icom.IcomAudioUdp)?.isOneShotActive ?: false
     fun oneShotPackets(): Long = (rig?.controlUdp?.audioUdp as? uk.hamdigital.icom.IcomAudioUdp)?.oneShotPacketCount() ?: -1L
 
-    fun streamAvailable(): Boolean = txAudioReady()
+    fun streamAvailable(): Boolean = transmitPathReady()
     fun streamStart(): Boolean {
-        if (!txAudioReady()) return false
+        if (!transmitPathReady()) return false
         val audio = rig?.controlUdp?.audioUdp as? uk.hamdigital.icom.IcomAudioUdp ?: return false
         return audio.startTxStream() && audio.isTxStreaming
     }
@@ -1342,7 +1335,7 @@ object IcomNet {
     /** Receive audio packets: [received, filled with silence (lost), recovered (asked for again), too late] - null when not on WiFi. */
     fun rxAudioStats(): LongArray? = (rig?.controlUdp?.audioUdp as? uk.hamdigital.icom.IcomAudioUdp)?.let { longArrayOf(it.rxPackets, it.rxLost, it.rxRecovered, it.rxLate) }
     /** ... and stop. */
-    fun streamStop() { (rig?.controlUdp?.audioUdp as? uk.hamdigital.icom.IcomAudioUdp)?.stopTxStream() }
+    fun streamStop() { (rig?.controlUdp?.audioUdp as? uk.hamdigital.icom.IcomAudioUdp)?.stopTXAudio() }
 }
 
 

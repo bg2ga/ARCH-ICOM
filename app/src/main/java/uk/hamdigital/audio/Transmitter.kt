@@ -45,7 +45,7 @@ object Transmitter {
         Ic705.state.value.link != RigState.Link.CONNECTED -> "${Ic705.model.value.displayName} 控制链路未连接，无法发射"
         !uk.hamdigital.rig.IcomNet.radioStateReady() -> "正在读取电台状态，请稍候"
         !Ic705.model.value.canTransmit(Ic705.state.value.freqHz, Ic705.state.value.mode) -> "当前频率/模式不允许发射"
-        Ic705.net -> if (uk.hamdigital.rig.IcomNet.txAudioReady()) null else "${Ic705.model.value.displayName} 音频通道尚未就绪"
+        Ic705.net -> if (uk.hamdigital.rig.IcomNet.transmitPathReady()) null else "${Ic705.model.value.displayName} 音频通道尚未就绪"
         usbOutput(ctx) == null -> "未发现 ${Ic705.model.value.displayName} USB 声卡"
         else -> null
     }
@@ -134,7 +134,7 @@ object Transmitter {
                 val wait = startAtMs - System.currentTimeMillis() - 60; if (wait > 0) Thread.sleep(wait) // key 60 ms before
                 if (stop || !TxControl.isCurrent(txToken)) return@Thread
                 val link = uk.hamdigital.rig.IcomNet.rig // the link it goes out on
-                if (link == null || !uk.hamdigital.rig.IcomNet.radioStateReady() || !uk.hamdigital.rig.IcomNet.txAudioReady()) { lastError.value = "${Ic705.model.value.displayName} 参数或音频/控制通道未就绪，未发送"; return@Thread } // (checked again: arranged seconds ago)
+                if (link == null || !uk.hamdigital.rig.IcomNet.radioStateReady() || !uk.hamdigital.rig.IcomNet.transmitPathReady()) { lastError.value = "${Ic705.model.value.displayName} 参数或音频/控制通道未就绪，未发送"; return@Thread } // (checked again: arranged seconds ago)
                 val keyedNow = synchronized(streamLock) {
                     if (stop || PttLock.locked.value || !TxControl.isCurrent(txToken)) false
                     else if (!Ic705.ptt(true)) false else { keyed(true); true }

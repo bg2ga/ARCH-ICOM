@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -150,39 +151,49 @@ private fun VoicePttButton(
         val buttonSize = if (compact) Modifier.width(112.dp).height(46.dp) else Modifier.fillMaxWidth().height(buttonHeight)
         Box(buttonSize) {
             Box(
-                Modifier.fillMaxSize().semantics { contentDescription = if (locked) "PTT 已锁定" else "按住发射" }
+                Modifier.fillMaxSize().semantics { contentDescription = if (locked) "PTT 已锁定" else if (settings.pttMode == "toggle") "点按发射" else "按住发射" }
                     .graphicsLayer { scaleX = buttonScale; scaleY = buttonScale }
                     .clip(RoundedCornerShape(if (compact) 16.dp else 18.dp))
                     .background(buttonColor)
                     .border(1.dp, if (active && txOn) Color.White.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.12f), RoundedCornerShape(if (compact) 16.dp else 18.dp))
-                    .then(if (!locked) Modifier.pointerInput(settings.txOk, gate) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = true)
-                            val pressSession = beginMomentaryPtt(
-                                start = {
-                                    if (settings.txOk) start()
-                                    else {
-                                        gate.run { error = "已接受发射许可，请再次按住 PTT" }
-                                        false
-                                    }
-                                },
-                                currentSession = VoiceTx::currentSession,
-                            )
-                            try {
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Main)
-                                    val tracked = event.changes.firstOrNull { it.id == down.id }
-                                    if (tracked == null || !tracked.pressed) break
-                                }
-                            } finally {
-                                releasePress(pressSession)
+                    .then(if (locked) Modifier else if (settings.pttMode == "toggle") {
+                        Modifier.pointerInput(settings.txOk, gate, settings.pttMode) {
+                            detectTapGestures {
+                                if (VoiceTx.active.value) stopNow()
+                                else if (settings.txOk) start()
+                                else gate.run { error = "已接受发射许可，请再次点按 PTT" }
                             }
                         }
-                    } else Modifier),
+                    } else {
+                        Modifier.pointerInput(settings.txOk, gate, settings.pttMode) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = true)
+                                val pressSession = beginMomentaryPtt(
+                                    start = {
+                                        if (settings.txOk) start()
+                                        else {
+                                            gate.run { error = "已接受发射许可，请再次按住 PTT" }
+                                            false
+                                        }
+                                    },
+                                    currentSession = VoiceTx::currentSession,
+                                )
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Main)
+                                        val tracked = event.changes.firstOrNull { it.id == down.id }
+                                        if (tracked == null || !tracked.pressed) break
+                                    }
+                                } finally {
+                                    releasePress(pressSession)
+                                }
+                            }
+                        }
+                    }),
                 contentAlignment = Alignment.Center,
             ) {
                 uk.hamdigital.ui.Text(
-                    when { active && txOn -> "发射"; locked -> "已锁定"; else -> "PTT" },
+                    when { active -> if (settings.pttMode == "toggle") "停止" else "发射"; locked -> "已锁定"; settings.pttMode == "toggle" -> "点按发射"; else -> "PTT" },
                     color = when { active -> Color.White; locked -> Pal.Muted; else -> Pal.Amber },
                     fontWeight = FontWeight.Bold,
                     fontSize = if (compact) 14.sp else 17.sp,
