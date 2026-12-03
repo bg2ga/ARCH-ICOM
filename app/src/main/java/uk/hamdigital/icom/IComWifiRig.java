@@ -85,7 +85,7 @@ public class IComWifiRig extends WifiRig{
                     return;
                 }
                 if (onStatus != null) onStatus.onStatus("网络错误（" + IcomUdpBase.getUdpStyle(style) + "）：" + e.getMessage(), false);
-                close();
+                new Thread(() -> close(), "icom-close-from-io").start();
             }
 
             @Override
@@ -114,7 +114,13 @@ public class IComWifiRig extends WifiRig{
 
         });
         if (!opened) { controlUdp.closeAll(); return; }
-        controlUdp.openStream();
+        if (!controlUdp.openStream()
+                || !controlUdp.civUdp.streamOpened()
+                || !controlUdp.audioUdp.streamOpened()) {
+            if (onStatus != null) onStatus.onStatus("网络绑定失败，正在切换线路", false);
+            close();
+            return;
+        }
         if (!opened) { controlUdp.closeAll(); return; }
         controlUdp.startAreYouThereTimer();
     }

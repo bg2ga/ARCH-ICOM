@@ -30,12 +30,14 @@ internal data class IcomSessionCheckpoint(
     val lastSeenAtMs: Long,
     val civ: IcomStreamCheckpoint?,
     val audio: IcomStreamCheckpoint?,
+    val endpoint: String? = null,
 )
 
 internal object IcomSessionRecovery {
     private const val PREFS = "icom_session_recovery"
     private const val KEY_INDEX = "targets"
     private const val FIELD_HOST = "host"
+    private const val FIELD_ENDPOINT = "endpoint"
     private const val FIELD_PORT = "port"
     private const val FIELD_LOCAL_ID = "local_id"
     private const val FIELD_REMOTE_ID = "remote_id"
@@ -56,6 +58,7 @@ internal object IcomSessionRecovery {
     private const val FIELD_AUDIO_LOCAL_PORT = "audio_local_port"
     private const val FIELD_AUDIO_REMOTE_PORT = "audio_remote_port"
     private const val MAX_AGE_MS = 15 * 60_000L
+    private const val RELEASE_MAX_AGE_MS = 24 * 60 * 60_000L
     private const val TOUCH_INTERVAL_MS = 60_000L
 
     private val lastTouchByKey = mutableMapOf<String, Long>()
@@ -107,9 +110,11 @@ internal object IcomSessionRecovery {
         innerSeq: Short,
         civ: IcomStreamCheckpoint?,
         audio: IcomStreamCheckpoint?,
+        endpoint: String? = null,
     ) {
         if (localId == 0 || remoteId == 0) return
         val normalized = host.trim().lowercase()
+        val normalizedEndpoint = endpoint?.trim()?.lowercase()
         val key = targetKey(normalized, port, localId)
         val now = System.currentTimeMillis()
         val p = prefs(context)
@@ -117,6 +122,7 @@ internal object IcomSessionRecovery {
         val editor = p.edit()
             .putStringSet(KEY_INDEX, index)
             .putString(field(key, FIELD_HOST), normalized)
+            .putString(field(key, FIELD_ENDPOINT), normalizedEndpoint)
             .putInt(field(key, FIELD_PORT), port)
             .putInt(field(key, FIELD_LOCAL_ID), localId)
             .putInt(field(key, FIELD_REMOTE_ID), remoteId)
@@ -168,11 +174,11 @@ internal object IcomSessionRecovery {
     }
 
     @Synchronized
-    fun clear(context: Context, host: String? = null, port: Int? = null) {
+    fun clear(context: Context, host: String? = null, port: Int? = null, endpoint: String? = null) {
         val p = prefs(context)
         val index = p.getStringSet(KEY_INDEX, emptySet()).orEmpty().toMutableSet()
         val keys = if (host != null && port != null) {
-            findKeys(context, host, normalizeEndpoint = null, port = port)
+            findKeys(context, host, normalizeEndpoint = endpoint, port = port)
         } else {
             index.toList()
         }
@@ -250,11 +256,9 @@ internal object IcomSessionRecovery {
         if (localPort !in 1..65535 || remotePort !in 1..65535) return false
         var socket: DatagramSocket? = null
         return try {
-            socket = DatagramSocket(null).apply {
-                reuseAddress = true
-                bind(InetSocketAddress(localPort))
-            }
-            network?.let { runCatching { it.bindSocket(socket) } }
+            socket = DatagramSocket(null).apply { reuseAddress = true }
+            network?.bindSocket(socket)
+            socket.bind(InetSocketAddress(localPort))
             for (packet in packets) {
                 socket.send(DatagramPacket(packet, packet.size, address, remotePort))
                 Thread.sleep(45L)
@@ -273,7 +277,7 @@ internal object IcomSessionRecovery {
         for (key in findKeys(context, host, endpoint, port)) {
             val saved = loadKey(context, key)
             if (saved == null) continue
-            if (!checkpointFresh(saved.lastSeenAtMs, now)) {
+            if (!checkpointFresh(saved.lastSeenAtMs, now, RELEASE_MAX_AGE_MS)) {
                 removeKey(context, key)
             } else {
                 result += saved
@@ -289,8 +293,9 @@ internal object IcomSessionRecovery {
         val index = p.getStringSet(KEY_INDEX, emptySet()).orEmpty().toSet()
         return index.filter { key ->
             val savedHost = p.getString(field(key, FIELD_HOST), "")?.trim()?.lowercase().orEmpty()
+            val savedEndpoint = p.getString(field(key, FIELD_ENDPOINT), "")?.trim()?.lowercase().orEmpty()
             val savedPort = p.getInt(field(key, FIELD_PORT), 0)
-            savedPort == port && (savedHost == normalizedHost || (endpointHost != null && savedHost == endpointHost))
+            savedPort == port && (savedHost == normalizedHost || savedHost == endpointHost || savedEndpoint == endpointHost)
         }
     }
 
@@ -322,6 +327,7 @@ internal object IcomSessionRecovery {
             lastSeenAtMs = p.getLong(field(key, FIELD_LAST_SEEN), 0L),
             civ = loadCiv(p, key),
             audio = loadAudio(p, key),
+            endpoint = p.getString(field(key, FIELD_ENDPOINT), null),
         )
     }
 
@@ -371,7 +377,7 @@ internal object IcomSessionRecovery {
 
     private fun removeFields(editor: android.content.SharedPreferences.Editor, key: String) {
         for (name in listOf(
-            FIELD_HOST, FIELD_PORT, FIELD_LOCAL_ID, FIELD_REMOTE_ID, FIELD_LOCAL_PORT,
+            FIELD_HOST, FIELD_ENDPOINT, FIELD_PORT, FIELD_LOCAL_ID, FIELD_REMOTE_ID, FIELD_LOCAL_PORT,
             FIELD_LOCAL_TOKEN, FIELD_RIG_TOKEN, FIELD_TRACKED_SEQ, FIELD_INNER_SEQ, FIELD_LAST_SEEN,
             FIELD_CIV_LOCAL_ID, FIELD_CIV_REMOTE_ID, FIELD_CIV_LOCAL_PORT, FIELD_CIV_REMOTE_PORT,
             FIELD_CIV_TRACKED_SEQ, FIELD_CIV_INNER_SEQ,

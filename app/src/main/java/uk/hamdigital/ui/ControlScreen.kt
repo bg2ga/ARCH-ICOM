@@ -100,6 +100,18 @@ internal val MAIN_MODES = listOf(
 private val STEP_OPTIONS = listOf(1 to "1 Hz", 10 to "10 Hz", 100 to "100 Hz", 1000 to "1000 Hz", 6250 to "6.25 KHz", 12500 to "12.5 KHz", 25000 to "25 KHz")
 private val CTCSS_TENTHS = listOf(670, 693, 719, 744, 770, 797, 825, 854, 885, 915, 948, 974, 1000, 1035, 1072, 1109, 1148, 1188, 1230, 1273, 1318, 1365, 1413, 1462, 1514, 1567, 1598, 1622, 1655, 1679, 1713, 1738, 1773, 1799, 1835, 1862, 1928, 1966, 1995, 2035, 2065, 2107, 2181, 2257, 2291, 2336, 2418, 2503, 2541)
 private val DTCS_CODES = listOf(23, 25, 26, 31, 32, 36, 43, 47, 51, 53, 54, 65, 71, 72, 73, 74, 114, 115, 116, 122, 125, 131, 132, 134, 143, 145, 152, 155, 156, 162, 165, 172, 174, 205, 212, 223, 225, 226, 243, 244, 245, 246, 251, 252, 255, 261, 263, 265, 266, 271, 274, 306, 311, 315, 325, 331, 332, 343, 346, 351, 356, 364, 365, 371, 411, 412, 413, 423, 431, 432, 445, 446, 452, 454, 455, 462, 464, 465, 466, 503, 506, 516, 523, 526, 532, 546, 565, 606, 612, 624, 627, 631, 632, 654, 662, 664, 703, 712, 723, 731, 732, 734, 746, 754)
+private const val TONE_MEMORY_PREFS = "arch_tone_memory"
+private const val TONE_MEMORY_MODE = "last_mode"
+private const val TONE_MEMORY_LAST_ACTIVE_MODE = "last_active_mode"
+private const val TONE_MEMORY_TONE = "tone_tenths"
+private const val TONE_MEMORY_TSQL = "tsql_tenths"
+private const val TONE_MEMORY_DTCS = "dtcs_code"
+private fun toneMemoryKey(mode: Int): String? = when (mode) {
+    1 -> TONE_MEMORY_TONE
+    2 -> TONE_MEMORY_TSQL
+    3 -> TONE_MEMORY_DTCS
+    else -> null
+}
 @Composable
 fun ControlScreen(vm: MainViewModel) {
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -1184,8 +1196,59 @@ private fun ToneControlDialog(
     onDtcs: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var mode by remember(rig.toneMode) { mutableIntStateOf(rig.toneMode.coerceAtLeast(0)) }
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences(TONE_MEMORY_PREFS, 0) }
+    fun rememberedValue(valueMode: Int): Int {
+        val key = toneMemoryKey(valueMode) ?: return 0
+        val saved = prefs.getInt(key, 0)
+        if (saved > 0) return saved
+        return when (valueMode) {
+            2 -> rig.tsqlTenths
+            3 -> rig.dtcsCode
+            else -> rig.toneTenths
+        }
+    }
+    fun rememberValue(valueMode: Int, value: Int) {
+        if (valueMode == 0 || value <= 0) return
+        toneMemoryKey(valueMode)?.let { key -> prefs.edit().putInt(key, value).apply() }
+        prefs.edit().putInt(TONE_MEMORY_LAST_ACTIVE_MODE, valueMode).apply()
+    }
+
+    val initialMode = prefs.getInt(TONE_MEMORY_MODE, rig.toneMode).coerceIn(0, 3)
+    var mode by remember { mutableIntStateOf(initialMode) }
     val values = if (mode == 3) DTCS_CODES else CTCSS_TENTHS
+    var selected by remember { mutableIntStateOf(rememberedValue(initialMode)) }
+
+    fun chooseMode(value: Int) {
+        mode = value
+        selected = rememberedValue(value)
+        prefs.edit().putInt(TONE_MEMORY_MODE, value).apply()
+        if (value != 0 && selected > 0) rememberValue(value, selected)
+        onMode(value)
+    }
+
+    fun chooseValue(value: Int) {
+        selected = value
+        rememberValue(mode, value)
+        prefs.edit().putInt(TONE_MEMORY_MODE, mode).apply()
+        if (mode == 3) onDtcs(value) else onTone(mode, value)
+    }
+
+    fun valueLabel(valueMode: Int, value: Int): String = when (valueMode) {
+        3 -> "DTCS ${"%03d".format(value)}"
+        2 -> "TSQL ${toneChoiceLabel(value)} Hz"
+        else -> "TONE ${toneChoiceLabel(value)} Hz"
+    }
+
+    val lastActiveMode = prefs.getInt(TONE_MEMORY_LAST_ACTIVE_MODE, rig.toneMode.coerceIn(1, 3)).coerceIn(1, 3)
+    val lastActiveValue = rememberedValue(lastActiveMode)
+    val selectionText = when {
+        mode != 0 && selected > 0 -> "当前选择：" + valueLabel(mode, selected)
+        mode == 0 && lastActiveValue > 0 -> "哑音频已关闭 · 上次 " + valueLabel(lastActiveMode, lastActiveValue)
+        mode == 0 -> "哑音频已关闭"
+        else -> "当前为 " + valueLabel(mode, 0).substringBefore(' ') + "，尚未选择哑音值"
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { uk.hamdigital.ui.Text("TONE / 哑音频") },
@@ -1193,7 +1256,7 @@ private fun ToneControlDialog(
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     listOf(0 to "关", 1 to "TONE", 2 to "TSQL", 3 to "DTCS").forEach { (value, label) ->
-                        ArchPressable(onClick = { mode = value; onMode(value) }, enabled = enabled, modifier = Modifier.weight(1f).height(38.dp), contentAlignment = Alignment.Center) {
+                        ArchPressable(onClick = { chooseMode(value) }, enabled = enabled, modifier = Modifier.weight(1f).height(40.dp), contentAlignment = Alignment.Center) {
                             Box(
                                 Modifier.fillMaxSize().clip(RoundedCornerShape(9.dp))
                                     .background(if (mode == value) Pal.IcomBlue else Pal.Surface2)
@@ -1203,16 +1266,40 @@ private fun ToneControlDialog(
                         }
                     }
                 }
+                Box(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                        .background(Pal.IcomBlue.copy(alpha = 0.18f))
+                        .border(1.dp, Pal.IcomBlue.copy(alpha = 0.9f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    uk.hamdigital.ui.Text(selectionText, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
                 if (mode == 0) {
-                    uk.hamdigital.ui.Text("关闭模拟和数字哑音频。", color = Pal.Muted, fontSize = 11.sp)
+                    uk.hamdigital.ui.Text("关闭模拟和数字哑音频。上次选择会保留，重新开启时可继续使用。", color = Pal.Muted, fontSize = 11.sp)
                 } else {
                     uk.hamdigital.ui.Text(if (mode == 3) "DTCS 数字哑音" else "CTCSS 模拟哑音", color = Pal.Muted, fontSize = 11.sp)
                     values.chunked(if (mode == 3) 5 else 4).forEach { row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                             row.forEach { value ->
-                                ArchPressable(onClick = { if (mode == 3) onDtcs(value) else onTone(mode, value) }, enabled = enabled, modifier = Modifier.weight(1f).height(34.dp), contentAlignment = Alignment.Center) {
-                                    Box(Modifier.fillMaxSize().clip(RoundedCornerShape(7.dp)).background(Pal.Surface2).border(1.dp, Pal.Border, RoundedCornerShape(7.dp)), contentAlignment = Alignment.Center) {
-                                        uk.hamdigital.ui.Text(if (mode == 3) "%03d".format(value) else toneChoiceLabel(value), color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+                                val isSelected = selected == value
+                                ArchPressable(
+                                    onClick = { chooseValue(value) },
+                                    enabled = enabled,
+                                    modifier = Modifier.weight(1f).height(42.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        Modifier.fillMaxSize().clip(RoundedCornerShape(7.dp))
+                                            .background(if (isSelected) Pal.IcomBlue else Pal.Surface2)
+                                            .border(if (isSelected) 2.dp else 1.dp, if (isSelected) Color.White else Pal.Border, RoundedCornerShape(7.dp)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        uk.hamdigital.ui.Text(
+                                            if (mode == 3) "%03d".format(value) else toneChoiceLabel(value),
+                                            color = if (isSelected) Color.White else Color.White.copy(alpha = 0.82f),
+                                            fontSize = 9.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                        )
                                     }
                                 }
                             }

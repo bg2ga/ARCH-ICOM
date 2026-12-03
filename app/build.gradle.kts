@@ -30,8 +30,8 @@ android {
         applicationId = "cn.arch.icom.hytera"              // retained so ARCH-705 2.5.0 users can upgrade in place
         minSdk = 25                                  // PDC760 runs Android 7.1.2 (API 25)
         targetSdk = 35                               // Android 15 behaviour
-        versionCode = 14
-        versionName = "1.0.13-HYTERA"
+        versionCode = 19
+        versionName = "1.0.18-HYTERA"
     }
 
     signingConfigs {

@@ -126,7 +126,7 @@ public class IcomUdpBase {
      */
     public synchronized void setPreferredNetwork(Network network) { preferredNetwork = network; }
 
-    public synchronized void openStream() {
+    public synchronized boolean openStream() {
         if (udpClient != null) closeStream();
         udpClient = new IcomUdpClient(preferredLocalPort, preferredNetwork);
         udpClient.setOnUdpEvents(new IcomUdpClient.OnUdpEvents() {
@@ -152,11 +152,13 @@ public class IcomUdpBase {
             udpClient.setActivated(true);
             localPort = udpClient.getLocalPort();
             Log.d(TAG, "IcomUdpBase: Open udp local port:" + localPort);
+            return true;
         } catch (SocketException e) {
             Log.e(TAG, "IcomUdpBase: Open udp failed:" + e.getMessage());
             IcomUdpClient failed = udpClient;
             udpClient = null;
             if (failed != null) failed.close();
+            return false;
         }
     }
 

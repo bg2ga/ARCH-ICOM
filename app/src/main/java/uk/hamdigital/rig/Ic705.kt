@@ -28,7 +28,9 @@ import java.io.ByteArrayOutputStream
 import java.util.Timer
 import java.util.TimerTask
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -144,8 +146,11 @@ object Ic705 {
     /** The LAN handshake carries the radio's actual CI-V address. */
     fun applyDetectedCivAddress(address: Int) {
         civAddress = address and 0xFF
-        if (modelPreference == RigModels.AUTO) {
-            RigModels.byCivAddress(civAddress)?.let { _model.value = it }
+        // The network handshake carries the actual radio CI-V address. Trust it even when
+        // the user forgot to change the saved model: the control and feature pages must
+        // follow the radio that is really connected.
+        RigModels.byCivAddress(civAddress)?.let { detected ->
+            _model.value = detected
         }
     }
 
@@ -624,15 +629,67 @@ object Ic705 {
     }
 
     /** Set frequency and, when requested, mode in one VFO transaction. */
-    fun setFrequencyForVfo(vfo: Int, hz: Long, mode: Int? = null, data: Boolean = false, filter: Int = 1): Boolean {
+    fun setFrequencyForVfo(vfo: Int, hz: Long, mode: Int? = null, data: Boolean = false, filter: Int = 1): Boolean =
+        applyFrequencyForVfo(vfo, hz, mode, data, filter, receiverSelection = null, waitMs = 0L)
+
+    /** Apply a VFO change and wait until it has been sent; used before satellite PTT. */
+    fun setFrequencyForVfoAndAwait(vfo: Int, hz: Long, mode: Int? = null, data: Boolean = false, filter: Int = 1): Boolean =
+        applyFrequencyForVfo(vfo, hz, mode, data, filter, receiverSelection = null, waitMs = 2_500L)
+
+    /**
+     * Satellite tuning. A full-duplex radio keeps downlink on MAIN and uplink on SUB.
+     * A single-receiver radio uses its only VFO, changing it to uplink before PTT and back after release.
+     */
+    fun setFrequencyForSatellite(fullDuplex: Boolean, transmit: Boolean, hz: Long, mode: Int, data: Boolean = false): Boolean =
+        applyFrequencyForVfo(
+            0,
+            hz,
+            mode,
+            data,
+            1,
+            receiverSelection = if (fullDuplex) (if (transmit) 1 else 0) else null,
+            waitMs = 0L,
+        )
+
+    fun setFrequencyForSatelliteAndAwait(fullDuplex: Boolean, transmit: Boolean, hz: Long, mode: Int, data: Boolean = false): Boolean =
+        applyFrequencyForVfo(
+            0,
+            hz,
+            mode,
+            data,
+            1,
+            receiverSelection = if (fullDuplex) (if (transmit) 1 else 0) else null,
+            waitMs = 2_500L,
+        )
+
+    private fun applyFrequencyForVfo(
+        vfo: Int,
+        hz: Long,
+        mode: Int?,
+        data: Boolean,
+        filter: Int,
+        receiverSelection: Int?,
+        waitMs: Long,
+    ): Boolean {
         if (!model.value.canReceive(hz) || state.value.vfoSwitching) return false
         if (mode == 0x22 && !(model.value.id == RigModels.IC9700.id && hz in 1_240_000_000L..1_300_000_000L)) return false
         val target = vfo.coerceIn(0, 1)
         val session = sessionEpoch.get()
+        val completed = AtomicBoolean(false)
+        val latch = if (waitMs > 0L) CountDownLatch(1) else null
         beginVfoTransaction()
         channelModeExecutor.execute {
             try {
                 if (session != sessionEpoch.get()) return@execute
+                if (receiverSelection != null) {
+                    val receiver = receiverSelection.coerceIn(0, 1)
+                    set { it.copy(mainSub = receiver) }
+                    sendRepeated(0x07, if (receiver == 0) 0xD0 else 0xD1)
+                    try { Thread.sleep(120L) } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return@execute
+                    }
+                }
                 selectVfoNow(target)
                 try { Thread.sleep(150) } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
@@ -662,11 +719,19 @@ object Ic705 {
                 set {
                     if (target == 0) it.copy(freqHz = hz, freqAHz = hz) else it.copy(freqHz = hz, freqBHz = hz)
                 }
+                completed.set(true)
             } finally {
                 endVfoTransaction()
+                latch?.countDown()
             }
         }
-        return true
+        if (latch == null) return true
+        return try {
+            latch.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS) && completed.get()
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
     }
 
     /** Set the mode: USB or LSB with DATA on for the digital modes ("USB-D", "LSB-D"), or CW. */
