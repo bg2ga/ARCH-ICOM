@@ -90,7 +90,7 @@ public class ControlUdp extends IcomUdpBase {
                 byte[] audioCap = IComPacketTypes.CapCapabilitiesPacket.getRadioCapPacket(data, 0);
                 if (audioCap != null) {
                     civUdp.supportTX = IComPacketTypes.RadioCapPacket.getSupportTX(audioCap);
-                    civUdp.civAddress = IComPacketTypes.RadioCapPacket.getCivAddress(audioCap);
+                    civUdp.setCivAddress(IComPacketTypes.RadioCapPacket.getCivAddress(audioCap) & 0xFF);
                     audioName = IComPacketTypes.RadioCapPacket.getAudioName(audioCap);
                 }
                 break;

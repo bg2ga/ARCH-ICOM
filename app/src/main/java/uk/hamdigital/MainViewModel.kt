@@ -78,8 +78,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 settingsReady.value = true
             }
         }
+        var appliedRigModel: String? = null
+        var appliedCivAddress = Int.MIN_VALUE
         viewModelScope.launch { settings.collect {
-            uk.hamdigital.rig.Ic705.configureModel(it.rigModel, it.civAddr)
+            if (it.rigModel != appliedRigModel || it.civAddr != appliedCivAddress) {
+                uk.hamdigital.rig.Ic705.configureModel(it.rigModel, it.civAddr)
+                appliedRigModel = it.rigModel
+                appliedCivAddress = it.civAddr
+            }
             uk.hamdigital.core.TxControl.licensed = it.txOk
             uk.hamdigital.core.TxControl.txLevel = it.txLevel / 100f
         } }

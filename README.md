@@ -1,4 +1,4 @@
-# ARCH-ICOM 海能达版 1.0.18-HYTERA
+# ARCH-ICOM 海能达版 1.0.20-HYTERA
 
 ARCH ICOM 远程控制客户端。
 
@@ -6,22 +6,22 @@ ARCH ICOM 远程控制客户端。
 
 - Git 分支：`hytera`
 - Application ID：`cn.arch.icom.hytera`
-- 当前版本：`1.0.18-HYTERA / versionCode 19`
-- 正式源码包 SHA-256：`ae91d2e1c0944ee002bb4179a1d2fcad12a3c77f918453303f56743d5207bb11`
-- APK SHA-256：`a1a29532b0cbbdd71b0f2440b4869110249bc99ae09bd40cf4fbe82fd4a2272d`
+- 当前版本：`1.0.20-HYTERA / versionCode 21`
+- 正式源码包 SHA-256：`a460e2d82ab4e9450245c2b1e157567a788ff958e743e3f854bc2c007f95c5ad`
+- APK SHA-256：`6782fb3e7ab48222dccf99ffd2be897ca899a32efe47e8da14dd9ced08cdf438`
 
 ## 本版更新
 
-- 连接前释放上次异常会话。
-- 本地电台刚开机时保持快速重试。
-- 按实际 CI-V 地址自动校正机型和直连/网关路径。
-- 保留 PDC760 外置 PTT、灯控、后台音频和顶屏适配。
+- 新增按住发射/点按发射两种发射方式。
+- 修复 IC-7300 官方 RS-BA1 网关第二次 PTT 没有音频。
+- 停止发射时显式清除 TX 音频流和 PTT 状态。
+- 频谱顶部功能改为单行紧凑布局。
 
 ## 构建
 
 `./gradlew clean testDebugUnitTest lintDebug assembleRelease`
 
-正式签名材料不包含在仓库中。详细说明见 `BUILD-INSTRUCTIONS.md` 和 `docs/RELEASE-1.0.18-HYTERA.md`。
+正式签名材料不包含在仓库中。详细说明见 `BUILD-INSTRUCTIONS.md` 和 `docs/RELEASE-1.0.20-HYTERA.md`。
 
 ## 许可
 
