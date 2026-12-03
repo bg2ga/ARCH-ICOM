@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import uk.hamdigital.MainViewModel
 import uk.hamdigital.Screen
 import uk.hamdigital.core.Mode
+import uk.hamdigital.rig.Ic705
 
 @Composable
 fun AppScreens(vm: MainViewModel) {
@@ -68,6 +69,7 @@ fun AppScreens(vm: MainViewModel) {
                     Screen.SettingsPage -> SettingsScreen(vm)
                     Screen.Guide -> ChineseGuideScreen { vm.back() }
                     Screen.Log -> LogbookScreen(vm)
+                    Screen.Satellite -> SatelliteScreen(vm)
                 }
             }
         }
@@ -102,7 +104,9 @@ private fun ModePageFor(vm: MainViewModel, m: Mode) = when (m) {
 @Composable
 private fun FunctionsScreen(vm: MainViewModel) {
     val s by vm.settings.collectAsStateWithLifecycle()
+    val model by Ic705.model.collectAsStateWithLifecycle()
     val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
+    val supportsSatellite = model.satelliteCapable
     val digital = listOf(Mode.CW, Mode.FT8, Mode.WSPR, Mode.JS8, Mode.RTTY, Mode.JTTY, Mode.PSK31, Mode.OLIVIA)
     val imageVoice = listOf(Mode.SSTV, Mode.FREEDV, Mode.WEFAX, Mode.APRS, Mode.FREEDATA, Mode.DSTAR)
     ModeFrame("功能", { vm.back() }) {
@@ -123,6 +127,12 @@ private fun FunctionsScreen(vm: MainViewModel) {
             items(digital) { m -> ModeTile(m, compact) { vm.show(Screen.ModePage(m)) } }
             item(span = { GridItemSpan(maxLineSpan) }) { FunctionSection("图像与语音") }
             items(imageVoice) { m -> ModeTile(m, compact) { vm.show(Screen.ModePage(m)) } }
+            if (supportsSatellite) {
+                item(span = { GridItemSpan(maxLineSpan) }) { FunctionSection("卫星通信") }
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    FunctionTile("业余卫星", "轨道过境、天空视图与 2m/70cm 多普勒跟踪", Icons.Filled.Public, compact) { vm.show(Screen.Satellite) }
+                }
+            }
         }
     }
 }

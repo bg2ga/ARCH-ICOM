@@ -31,8 +31,8 @@ android {
         applicationId = "cn.arch.ic705remote"              // installed app id
         minSdk = 26                                  // Android 8.0 and newer
         targetSdk = 35                               // Android 15 behaviour
-        versionCode = 57
-        versionName = "3.0.16"
+        versionCode = 64
+        versionName = "3.2.0"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") } // phones and tablets (ARM); x86_64 (the emulator, a few old Intel tablets) left out from 0.12.0: 28 MB smaller - add it back here to run in the emulator
     }
 
@@ -82,6 +82,7 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)        // settings
     implementation(libs.kotlinx.coroutines.android)            // coroutines
     implementation(libs.usb.serial)                            // USB serial (CDC-ACM) for the IC-705 CI-V port (MIT)
+    implementation("uk.me.g4dpz:predict4java:1.2.2")             // SGP4/SDP4 orbit and Doppler prediction (MIT)
     debugImplementation(libs.androidx.ui.tooling)              // layout inspector
     testImplementation("junit:junit:4.13.2")
 }

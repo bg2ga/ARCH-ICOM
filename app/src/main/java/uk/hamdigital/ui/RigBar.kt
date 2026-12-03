@@ -44,7 +44,7 @@ fun AutoTune(m: Mode) {
         if (tuned || !on || rig.freqHz <= 0) return@LaunchedEffect // (not until the radio's frequency is known)
         tuned = true
         if (busyTransmitting()) return@LaunchedEffect // never while sending, or with a contact, beacon or message under way
-        val dial = if (remembered > 0L) remembered / 1000.0 else defaultDial(m) // the last dial used on this mode, else its common calling frequency
+        val dial = if (remembered > 0L) remembered / 1000.0 else dialFor(m, rig.freqHz, Ic705.model.value) // last dial, else the calling frequency on the current band
         val rm = m.rigMode(dial)                      // USB-D, LSB-D or CW
         if (abs(Math.round(dial * 1000) - rig.freqHz) > 50 || !Ic705.isIn(rm, rig)) Ic705.tune(dial, rm)
         if (dial >= 30_000.0 && rig.sql == 0) Ic705.setSquelch(uk.hamdigital.core.BandPlan.VHF_UHF_SQUELCH)
@@ -53,11 +53,22 @@ fun AutoTune(m: Mode) {
 
 private fun defaultDial(m: Mode): Double = m.defaultDialKHz()
 
+/** VHF/UHF entries are only shown when the connected radio has those bands. */
+private fun Mode.availableDials(model: uk.hamdigital.core.RigModel): List<Pair<String, Double>> =
+    dialsKHz.filter { (band, _) ->
+        when (band) {
+            "2m", "70cm", "23cm/1.2G", "2.4G", "5.6G", "10G" -> band in model.bandLabels
+            else -> true
+        }
+    }
+
 /** Mode [m]'s usual frequency (kHz) for the band the radio is on ([hz]); if the mode has none there, the nearest one it has. */
-private fun dialFor(m: Mode, hz: Long): Double {
+private fun dialFor(m: Mode, hz: Long, model: uk.hamdigital.core.RigModel): Double {
+    val dials = m.availableDials(model)
+    if (dials.isEmpty()) return defaultDial(m)
     val band = uk.hamdigital.core.Logbook.band(hz)    // "40m"
-    m.dialsKHz.firstOrNull { "${it.first}m" == band }?.let { return it.second } // the same band
-    return m.dialsKHz.minBy { kotlin.math.abs(kotlin.math.ln(it.second * 1000 / hz)) }.second // else the nearest (by ratio)
+    dials.firstOrNull { "${it.first}m" == band || it.first == band }?.let { return it.second } // the same band
+    return dials.minBy { kotlin.math.abs(kotlin.math.ln(it.second * 1000 / hz)) }.second // else the nearest (by ratio)
 }
 
 /** Something is being sent or is due to be: a transmission, an FT8 / FT4 contact with transmit on, the WSPR beacon, or
@@ -74,13 +85,18 @@ fun RigBar(m: Mode, autoTune: Boolean = true, afterPttLock: @Composable RowScope
     val model by Ic705.model.collectAsStateWithLifecycle() // actual model in the header
     val pttLocked by PttLock.locked.collectAsStateWithLifecycle()
     val on = rig.link == RigState.Link.CONNECTED      // talking to it
-    var picked by rememberSaveable(m) { mutableStateOf(m.dialsKHz.firstOrNull { it.first == "20" }?.first ?: m.dialsKHz.first().first) } // band chosen by hand (no radio)
+    val dials = remember(m, model) { m.availableDials(model) }
+    val initialBand = remember(m, model, rig.freqHz) {
+        val current = uk.hamdigital.core.Logbook.band(rig.freqHz)
+        dials.firstOrNull { it.first == current }?.first ?: dials.firstOrNull { it.first == "20" }?.first ?: dials.first().first
+    }
+    var picked by rememberSaveable(m, model.id) { mutableStateOf(initialBand) } // band chosen by hand (no radio)
     var frequencyDialog by remember { mutableStateOf(false) }
     var frequencyVfo by remember { mutableIntStateOf(rig.selectedVfo) }
     var frequencyText by remember { mutableStateOf("") }
     var frequencyMode by remember { mutableStateOf<MainModeChoice?>(null) }
     var frequencyError by remember { mutableStateOf("") }
-    val onBand = m.dialsKHz.firstOrNull { abs(Math.round(it.second * 1000) - rig.freqHz) <= 3000 }?.first // the band the radio is on, for this mode (within 3 kHz)
+    val onBand = dials.firstOrNull { abs(Math.round(it.second * 1000) - rig.freqHz) <= 3000 }?.first // the band the radio is on, for this mode (within 3 kHz)
     val shown = if (on) onBand else picked             // chip lit
     val canTune = on && !busyTransmitting() && !rig.tx && !rig.txRequested
     if (autoTune) AutoTune(m)                         // opening the page: the radio to this mode
@@ -110,7 +126,7 @@ fun RigBar(m: Mode, autoTune: Boolean = true, afterPttLock: @Composable RowScope
             if (m != Mode.CW && (rig.nr == 1 || rig.autoNotch == 1 || rig.nb == 1)) TextButton({ Ic705.dspOff() }, contentPadding = PaddingValues(horizontal = 6.dp)) { // the radio's adaptive DSP smears data signals: tap to turn it off
                 uk.hamdigital.ui.Text(listOfNotNull("NB".takeIf { rig.nb == 1 }, "NR".takeIf { rig.nr == 1 }, "陷波".takeIf { rig.autoNotch == 1 }).joinToString(" + ") + " 已开 · 点击关闭", color = Pal.Amber, fontSize = 12.sp) }
         } else {
-            val khz = m.dialsKHz.first { it.first == picked }.second // tune by hand
+            val khz = (dials.firstOrNull { it.first == picked } ?: dials.first()).second // tune by hand
             uk.hamdigital.ui.Text("调谐 %s MHz %s".format(if (khz % 1.0 != 0.0) "%.4f".format(khz / 1000.0) else "%.3f".format(khz / 1000.0), m.rigMode(khz).label), color = Pal.Text, fontSize = 15.sp, modifier = Modifier.weight(1f, false))
             uk.hamdigital.ui.Text("  ${rig.message.ifEmpty { "${model.displayName} 未连接" }}", color = Pal.Muted, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
             if (rig.link == RigState.Link.NONE && Ic705.findDevice(ctx) != null) TextButton({ Ic705.connect(ctx) }) { uk.hamdigital.ui.Text("连接") } // plugged in but not open
@@ -150,7 +166,7 @@ fun RigBar(m: Mode, autoTune: Boolean = true, afterPttLock: @Composable RowScope
         onDismiss = { frequencyDialog = false },
     )
     Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) { // bands
-        m.dialsKHz.forEach { (b, khz) -> SmallChip(if (b.all { it.isDigit() }) "$b m" else b, b == shown) {
+        dials.forEach { (b, khz) -> SmallChip(if (b.all { it.isDigit() }) "$b m" else b, b == shown) {
             picked = b
             if (canTune && !busyTransmitting()) Ic705.tune(khz, m.rigMode(khz))
         } } // tap: tune the radio (a band, or a station by name)

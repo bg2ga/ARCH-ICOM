@@ -23,6 +23,7 @@ sealed interface Screen {
     data object SettingsPage : Screen
     data object Guide : Screen
     data object Log : Screen
+    data object Satellite : Screen
 }
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -96,6 +97,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             is Screen.ModePage -> screen.value = Screen.Functions
             Screen.SettingsPage -> screen.value = if (uk.hamdigital.rig.Ic705.net) Screen.Control else Screen.Connect
             Screen.Guide, Screen.Log -> screen.value = Screen.SettingsPage
+            Screen.Satellite -> screen.value = Screen.Functions
         }
         return true
     }
