@@ -21,7 +21,7 @@ object TxSafety {
         }
     }
 
-    fun blocksMode(audioMode: Int): Boolean = audioMode != AudioManager.MODE_NORMAL
+    fun blocksMode(audioMode: Int): Boolean = audioMode == AudioManager.MODE_IN_CALL
 
     fun inCommunicationMode(): Boolean {
         val context = appContext ?: return true

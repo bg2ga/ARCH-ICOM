@@ -30,8 +30,8 @@ android {
         applicationId = "cn.arch.arch705.basic"              // retained so 1.0.x users can upgrade in place
         minSdk = 26                                  // Android 8.0 and newer
         targetSdk = 35                               // Android 15 behaviour
-        versionCode = 30
-        versionName = "1.2.18"
+        versionCode = 33
+        versionName = "1.2.21"
     }
 
     signingConfigs {

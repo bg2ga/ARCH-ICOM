@@ -1,6 +1,5 @@
 package uk.hamdigital.ui
 
-import android.os.Build
 import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,11 +13,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -52,6 +54,8 @@ fun ExternalPttSettings(vm: MainViewModel, s: Settings) {
     val probe by ExternalPtt.lastProbe.collectAsStateWithLifecycle()
     val status by ExternalPtt.status.collectAsStateWithLifecycle()
     var capture by remember { mutableStateOf<CaptureTarget?>(null) }
+    var pttCodeText by remember(s.externalPttKeyCode) { mutableStateOf(if (s.externalPttKeyCode > 0) s.externalPttKeyCode.toString() else "") }
+    var releaseCodeText by remember(s.externalPttReleaseKeyCode) { mutableStateOf(if (s.externalPttReleaseKeyCode > 0) s.externalPttReleaseKeyCode.toString() else "") }
 
     GroupTitle("外部 PTT 自定义")
     PttToggle("启用实体键 PTT", "实体键、蓝牙 PTT 或厂商 PTT 广播可触发电台发射", s.externalPttEnabled) { enabled ->
@@ -69,6 +73,35 @@ fun ExternalPttSettings(vm: MainViewModel, s: Settings) {
                 vm.updateSettings { it.copy(externalPttKeyCode = 0, externalPttKeyName = "", externalPttReleaseKeyCode = 0, externalPttReleaseKeyName = "") }
             }, Modifier.weight(0.7f)) { uk.hamdigital.ui.Text("清除", color = Pal.Amber, fontSize = 10.sp) }
         }
+        Text("无法捕获时可直接输入 Android 键码，例如 Sonim XP8800 的 PTT 键码为 228。", color = Pal.Muted, fontSize = 10.sp, lineHeight = 15.sp)
+        Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedTextField(
+                value = pttCodeText,
+                onValueChange = { raw ->
+                    val value = raw.filter { it.isDigit() }.take(5)
+                    pttCodeText = value
+                    val code = value.toIntOrNull()?.takeIf { it in 1..65535 } ?: 0
+                    vm.updateSettings { it.copy(externalPttKeyCode = code, externalPttKeyName = if (code > 0) KeyEvent.keyCodeToString(code) else "", externalPttReleaseKeyCode = if (code > 0 && it.externalPttReleaseKeyCode == code) 0 else it.externalPttReleaseKeyCode) }
+                },
+                label = { uk.hamdigital.ui.Text("PTT 键码") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+                value = releaseCodeText,
+                onValueChange = { raw ->
+                    val value = raw.filter { it.isDigit() }.take(5)
+                    releaseCodeText = value
+                    val code = value.toIntOrNull()?.takeIf { it in 1..65535 } ?: 0
+                    vm.updateSettings { it.copy(externalPttReleaseKeyCode = if (code > 0 && code == it.externalPttKeyCode) 0 else code, externalPttReleaseKeyName = if (code > 0 && code != it.externalPttKeyCode) KeyEvent.keyCodeToString(code) else "") }
+                },
+                label = { uk.hamdigital.ui.Text("松开键码（可选）") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.weight(1.25f),
+            )
+        }
         val modeToggle = s.externalPttKeyMode == "toggle"
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             ExtChoice("按住发射", !modeToggle, Modifier.weight(1f)) {
@@ -84,22 +117,19 @@ fun ExternalPttSettings(vm: MainViewModel, s: Settings) {
         PttToggle("无障碍按键兼容", "通过无障碍服务接收实体键；关闭后仅在 APP 前台响应", s.externalPttA11yFallback) { enabled ->
             vm.updateSettings { it.copy(externalPttA11yFallback = enabled) }
         }
-        if (Build.VERSION.SDK_INT >= 37) {
-            PttToggle("厂商广播 PTT", "仅 APP 前台、发送包名完全匹配时接收；丢松开 15 秒停发", s.externalPttBroadcastEnabled) { enabled ->
-                vm.updateSettings { it.copy(externalPttBroadcastEnabled = enabled) }
-            }
-            if (s.externalPttBroadcastEnabled) {
-                OutlinedTextField(
-                    value = s.externalPttBroadcastPackage,
-                    onValueChange = { value -> vm.updateSettings { it.copy(externalPttBroadcastPackage = value.trim()) } },
-                    label = { uk.hamdigital.ui.Text("厂商应用包名") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        } else {
-            uk.hamdigital.ui.Text("当前 Android 版本仅支持无障碍实体键 PTT；厂商广播 PTT 需要 Android 17 及以上。", color = Pal.Muted, fontSize = 10.sp, lineHeight = 15.sp)
+        PttToggle("厂商广播 PTT", "包名留空时仅接收系统级厂商广播；第三方应用广播请填写包名（Android 14+ 可校验）", s.externalPttBroadcastEnabled) { enabled ->
+            vm.updateSettings { it.copy(externalPttBroadcastEnabled = enabled) }
         }
+        if (s.externalPttBroadcastEnabled) {
+            OutlinedTextField(
+                value = s.externalPttBroadcastPackage,
+                onValueChange = { value -> vm.updateSettings { it.copy(externalPttBroadcastPackage = value.trim()) } },
+                label = { uk.hamdigital.ui.Text("厂商应用包名（可留空）") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        uk.hamdigital.ui.Text("Sonim XP8800 的 PTT 键码为 228；如果系统以广播发送 PTT，内置 com.sonim.intent.action.PTT_KEY_DOWN/UP 可直接使用。", color = Pal.Muted, fontSize = 10.sp, lineHeight = 15.sp)
         OutlinedButton({ ArchFloatingPttService.openSettings(ctx) }, Modifier.fillMaxWidth()) {
             uk.hamdigital.ui.Text("打开无障碍权限设置")
         }
@@ -111,11 +141,11 @@ fun ExternalPttSettings(vm: MainViewModel, s: Settings) {
     }
 
     capture?.let { target ->
-        KeyCaptureDialog(target, onDismiss = { capture = null }) { keyCode ->
+        KeyCaptureDialog(target, detectedKeyCode = probe?.keyCode, onDismiss = { capture = null }) { keyCode ->
             val name = KeyEvent.keyCodeToString(keyCode)
             vm.updateSettings {
-                if (target == CaptureTarget.PTT) it.copy(externalPttEnabled = true, externalPttKeyCode = keyCode, externalPttKeyName = name)
-                else it.copy(externalPttReleaseKeyCode = keyCode, externalPttReleaseKeyName = name)
+                if (target == CaptureTarget.PTT) it.copy(externalPttEnabled = true, externalPttKeyCode = keyCode, externalPttKeyName = name, externalPttReleaseKeyCode = if (it.externalPttReleaseKeyCode == keyCode) 0 else it.externalPttReleaseKeyCode)
+                else it.copy(externalPttReleaseKeyCode = if (keyCode == it.externalPttKeyCode) 0 else keyCode, externalPttReleaseKeyName = if (keyCode != it.externalPttKeyCode) name else "")
             }
             capture = null
         }
@@ -123,8 +153,12 @@ fun ExternalPttSettings(vm: MainViewModel, s: Settings) {
 }
 
 @Composable
-private fun KeyCaptureDialog(target: CaptureTarget, onDismiss: () -> Unit, onCaptured: (Int) -> Unit) {
+private fun KeyCaptureDialog(target: CaptureTarget, detectedKeyCode: Int?, onDismiss: () -> Unit, onCaptured: (Int) -> Unit) {
     val focus = remember { FocusRequester() }
+    DisposableEffect(target) {
+        ExternalPtt.beginCapture()
+        onDispose { ExternalPtt.endCapture() }
+    }
     LaunchedEffect(Unit) { delay(120); focus.requestFocus() }
     Dialog(onDismissRequest = onDismiss) {
         Column(
@@ -148,6 +182,12 @@ private fun KeyCaptureDialog(target: CaptureTarget, onDismiss: () -> Unit, onCap
             uk.hamdigital.ui.Text("请按下要绑定的实体按键", color = Pal.Text2, fontSize = 13.sp)
             Spacer(Modifier.height(12.dp))
             uk.hamdigital.ui.Text("按键会被直接保存；返回键取消", color = Pal.Muted, fontSize = 10.sp)
+            if (detectedKeyCode != null && detectedKeyCode > 0) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton({ onCaptured(detectedKeyCode) }, Modifier.fillMaxWidth()) {
+                    uk.hamdigital.ui.Text("使用最近检测键码 ${detectedKeyCode}（${KeyEvent.keyCodeToString(detectedKeyCode)}）", fontSize = 11.sp)
+                }
+            }
         }
     }
 }

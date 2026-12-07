@@ -13,4 +13,9 @@ class ExternalPttBroadcastsTest {
         assertNull(ExternalPttBroadcasts.typeOf("android.intent.action.GLOBAL_BUTTON"))
         assertTrue(ExternalPttBroadcasts.builtInCount() >= 60)
     }
+
+    @Test fun sonimXpPttBroadcastsAreRecognized() {
+        assertEquals(ExternalPttBroadcasts.DOWN, ExternalPttBroadcasts.typeOf("com.sonim.intent.action.PTT_KEY_DOWN"))
+        assertEquals(ExternalPttBroadcasts.UP, ExternalPttBroadcasts.typeOf("com.sonim.intent.action.PTT_KEY_UP"))
+    }
 }
