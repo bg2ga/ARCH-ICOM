@@ -74,9 +74,19 @@ object SstvTx {
     /** Send [pic] (made by compose) in mode [o]: false (with Transmitter.lastError) if it could not start. */
     fun send(ctx: Context, myCall: String, pic: Bitmap, o: Opt, level: Float): Boolean {
         val generation = TxControl.snapshot()
-        val audio = encode(pic, o, level)
-        if (audio.isEmpty()) { Transmitter.lastError.value = "The picture could not be encoded for ${o.name}"; return false }
-        return Transmitter.send(ctx, myCall, audio, RATE, 0, Mode.SSTV.name, expectedGeneration = generation)
+        return try {
+            val audio = encode(pic, o, level)
+            if (audio.isEmpty()) { Transmitter.lastError.value = "The picture could not be encoded for ${o.name}"; false }
+            else Transmitter.send(ctx, myCall, audio, RATE, 0, Mode.SSTV.name, expectedGeneration = generation)
+        } catch (t: Throwable) {
+            runCatching { Transmitter.stopStream() } // release audio focus / force a safe unkey if setup failed mid-way
+            Transmitter.lastError.value = if (t is OutOfMemoryError) {
+                "图片或音频编码内存不足，请选择更小的图片或较短的 SSTV 模式"
+            } else {
+                "SSTV 编码失败：${t.message ?: "未知错误"}"
+            }
+            false
+        }
     }
 
     /** A picture's size for showing (keeps memory down for large photos). */

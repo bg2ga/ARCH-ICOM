@@ -204,16 +204,31 @@ private fun SstvSend(vm: MainViewModel, mod: Modifier) {
     var started by remember { mutableLongStateOf(0L) }  // when the transmission began (for the progress bar)
     var now by remember { mutableLongStateOf(0L) }
     LaunchedEffect(on) { while (on) { now = System.currentTimeMillis(); delay(500) } }
-    val pic = remember(src, opt, top, bottom) { src?.let { SstvTx.compose(it, opt, top, bottom) } } // what will be sent
-    fun load(uri: Uri) { scope.launch { src = withContext(Dispatchers.IO) { loadBitmap(ctx, uri) }; if (src == null) msg = "That picture could not be read" } }
+    val picState = produceState<Bitmap?>(initialValue = null, src, opt, top, bottom) { // compose off the UI thread
+        val current = src
+        if (current == null) { value = null; return@produceState }
+        value = withContext(Dispatchers.Default) {
+            runCatching { SstvTx.compose(current, opt, top, bottom) }.getOrElse { t ->
+                msg = if (t is OutOfMemoryError) "图片太大，内存不足" else "预览生成失败：${t.message ?: "未知错误"}"
+                null
+            }
+        }
+    }
+    fun load(uri: Uri) { scope.launch {
+        val loaded = withContext(Dispatchers.IO) { loadBitmap(ctx, uri) }
+        src = loaded
+        if (loaded == null) msg = "That picture could not be read"
+    } }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) load(uri) }
-    val photoFile = remember { File(ctx.cacheDir, "sstv_photo.jpg") }
-    val photoUri = remember { androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".sharefiles", photoFile) }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) load(photoUri) }
+    val photoFile = remember { File(ctx.cacheDir, "sstv-photos/sstv_photo.jpg").apply { parentFile?.mkdirs() } }
+    val photoUri = remember(photoFile) {
+        runCatching { androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".sharefiles", photoFile) }.getOrNull()
+    }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) photoUri?.let(::load) }
     Column(mod.verticalScroll(rememberScrollState())) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton({ pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { uk.hamdigital.ui.Text("Choose a picture") }
-            OutlinedButton({ camera.launch(photoUri) }) { uk.hamdigital.ui.Text("Take a photo") }
+            OutlinedButton({ photoUri?.let(camera::launch) ?: run { msg = "相机文件目录不可用" } }, enabled = photoUri != null) { uk.hamdigital.ui.Text("Take a photo") }
         }
         uk.hamdigital.ui.Text("Mode (picture size, time on the air)", color = Pal.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -224,7 +239,8 @@ private fun SstvSend(vm: MainViewModel, mod: Modifier) {
             CompactField(bottom, { bottom = it.take(40) }, "Bottom text", Modifier.weight(1f))
         }
         Box(Modifier.fillMaxWidth().aspectRatio(opt.w.toFloat() / opt.h).padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
-            if (pic != null) Image(pic.asImageBitmap(), "Picture to send", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            val preview = picState.value
+            if (preview != null) Image(preview.asImageBitmap(), "Picture to send", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             else uk.hamdigital.ui.Text("Choose a picture or take a photo. It is cropped to the mode's shape, with the text written over it.", color = Pal.Dim, fontSize = 13.sp)
         }
         if (on && started > 0) {                      // how far through the transmission
@@ -232,13 +248,23 @@ private fun SstvSend(vm: MainViewModel, mod: Modifier) {
             uk.hamdigital.ui.Text("Sending ${opt.name}: ${((now - started) / 1000).coerceAtLeast(0)} of ${opt.seconds} s", color = Pal.Amber, fontSize = 13.sp)
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 4.dp)) {
-            Button({ val p = pic ?: return@Button; gate.ask {
+            Button({ val p = picState.value ?: return@Button; gate.ask {
                 busy = true; msg = "Encoding..."
                 scope.launch {
-                    val ok = withContext(Dispatchers.Default) { SstvTx.send(ctx, s.callsign, p, opt, s.txLevel / 100f) }
-                    busy = false; started = System.currentTimeMillis()
-                    msg = if (ok) "Sending ${opt.name} (${opt.seconds} s)" else Transmitter.lastError.value
-                } } }, enabled = pic != null && !busy && !on) { uk.hamdigital.ui.Text("Send") }
+                    val ok = withContext(Dispatchers.Default) {
+                        runCatching { SstvTx.send(ctx, s.callsign, p, opt, s.txLevel / 100f) }.getOrElse { t ->
+                            Transmitter.lastError.value = if (t is OutOfMemoryError) "图片或音频编码内存不足" else "SSTV 发送失败：${t.message ?: "未知错误"}"
+                            false
+                        }
+                    }
+                    busy = false
+                    if (ok) {
+                        started = System.currentTimeMillis()
+                        msg = "Sending ${opt.name} (${opt.seconds} s)"
+                    } else {
+                        msg = Transmitter.lastError.value.ifBlank { "SSTV 发送失败" }
+                    }
+                } } }, enabled = picState.value != null && !busy && !on) { uk.hamdigital.ui.Text("Send") }
             uk.hamdigital.ui.Text(msg, color = if (msg.startsWith("Sending") || msg.startsWith("Encoding")) Pal.Amber else Pal.Red, fontSize = 13.sp)
         }
         uk.hamdigital.ui.Text("Send on the SSTV frequency (a band chip) - LSB on 80 and 40 m, USB above, as SSTV is sent. Listen first: a picture " +
@@ -253,4 +279,4 @@ private fun loadBitmap(ctx: android.content.Context, uri: Uri): Bitmap? = try {
         val big = maxOf(info.size.width, info.size.height); if (big > 1600) d.setTargetSampleSize(big / 1600) }
     else ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
     b?.let { SstvTx.shrink(it) }
-} catch (e: Exception) { null }
+} catch (t: Throwable) { null }

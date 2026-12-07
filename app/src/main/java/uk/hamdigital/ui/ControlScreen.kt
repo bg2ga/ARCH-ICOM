@@ -349,8 +349,8 @@ fun ControlScreen(vm: MainViewModel) {
 
     if (powerOffAsk) AlertDialog(
         onDismissRequest = { powerOffAsk = false },
-        title = { uk.hamdigital.ui.Text("软关机") },
-        text = { uk.hamdigital.ui.Text("确定要让当前电台软关机吗？关机后远程会话会断开。") },
+        title = { uk.hamdigital.ui.Text(if (gatewayConnection) "网关电台软关机" else "软关机") },
+        text = { uk.hamdigital.ui.Text(if (gatewayConnection) "确定要让网关对应的电台软关机吗？关机后远程会话会断开，下次使用前需要重新打开电台电源。" else "确定要让当前电台软关机吗？关机后远程会话会断开。") },
         confirmButton = { TextButton({ powerOffAsk = false; Thread({ IcomNet.powerOff() }, "arch-power-off").start() }) { uk.hamdigital.ui.Text("关机", color = Pal.Red) } },
         dismissButton = { TextButton({ powerOffAsk = false }) { uk.hamdigital.ui.Text("取消") } },
     )
@@ -428,14 +428,12 @@ fun ControlScreen(vm: MainViewModel) {
     }
 
     ModeFrame("ARCH ICOM高级版", { vm.back() }, showBack = false, actions = {
-        if (!gatewayConnection) {
             val powerColor = if (connected) Pal.Green else Pal.Red
             ArchPressable(onClick = { if (connected) powerOffAsk = true else vm.show(Screen.Connect) }, modifier = Modifier.size(38.dp), contentAlignment = Alignment.Center) {
                 Box(Modifier.size(38.dp).clip(CircleShape).background(powerColor.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
                     Icon(Icons.Filled.PowerSettingsNew, if (connected) "软关机" else "软开机", tint = powerColor, modifier = Modifier.size(20.dp))
                 }
             }
-        }
         ArchNavAction("功能") { vm.show(Screen.Functions) }
         ArchNavAction("设置") { vm.show(Screen.SettingsPage) }
         ArchPressable(onClick = { exitAsk = true }, modifier = Modifier.size(38.dp), contentAlignment = Alignment.Center) {

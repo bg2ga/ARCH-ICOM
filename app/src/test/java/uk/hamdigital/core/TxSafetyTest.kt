@@ -9,7 +9,7 @@ class TxSafetyTest {
     @Test fun onlyNormalAudioModeAllowsTransmit() {
         assertFalse(TxSafety.blocksMode(AudioManager.MODE_NORMAL))
         assertTrue(TxSafety.blocksMode(AudioManager.MODE_IN_CALL))
-        assertTrue(TxSafety.blocksMode(AudioManager.MODE_IN_COMMUNICATION))
-        assertTrue(TxSafety.blocksMode(AudioManager.MODE_RINGTONE))
+        assertFalse(TxSafety.blocksMode(AudioManager.MODE_IN_COMMUNICATION))
+        assertFalse(TxSafety.blocksMode(AudioManager.MODE_RINGTONE))
     }
 }

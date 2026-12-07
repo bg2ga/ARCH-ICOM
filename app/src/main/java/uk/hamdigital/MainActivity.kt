@@ -102,11 +102,11 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        unregisterExternalPttReceiver()
         if (isFinishing) {
             ExternalPtt.stop("应用退出")
             AudioIn.shutdown()
             AudioOut.close()
-            unregisterExternalPttReceiver()
             val app = applicationContext
             ArchFloatingPttService.disableFromExit(this)
             uk.hamdigital.core.PttLock.lock()
@@ -137,8 +137,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun syncExternalPttBroadcastReceiver(settings: uk.hamdigital.core.Settings) {
-        val enabled = Build.VERSION.SDK_INT >= 37 && settings.externalPttEnabled &&
-            settings.externalPttBroadcastEnabled && settings.externalPttBroadcastPackage.isNotBlank()
+        val enabled = settings.externalPttEnabled && settings.externalPttBroadcastEnabled
         if (!enabled) {
             unregisterExternalPttReceiver()
             return
@@ -146,7 +145,13 @@ class MainActivity : ComponentActivity() {
         if (externalPttBroadcastReceiver != null) return
         val receiver = ExternalPttBroadcastReceiver()
         val filter = IntentFilter().apply { ExternalPttBroadcasts.allActions().forEach(::addAction) }
-        ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        val thirdPartyVerified = settings.externalPttBroadcastPackage.trim().isNotBlank() && Build.VERSION.SDK_INT >= 34
+        ContextCompat.registerReceiver(
+            this,
+            receiver,
+            filter,
+            if (thirdPartyVerified) ContextCompat.RECEIVER_EXPORTED else ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         externalPttBroadcastReceiver = receiver
     }
 
@@ -168,9 +173,9 @@ class MainActivity : ComponentActivity() {
     private fun stopTransmitForBackground() {
         val settings = vm.settings.value
         val audioMode = getSystemService(android.media.AudioManager::class.java)?.mode ?: android.media.AudioManager.MODE_NORMAL
-        val inCommunication = audioMode != android.media.AudioManager.MODE_NORMAL
-        if (inCommunication) ExternalPtt.stop("通话或通信音频模式，已停止外部 PTT")
-        val keepPhysicalTx = !inCommunication && ExternalPtt.canContinueInBackground()
+        val inCall = audioMode == android.media.AudioManager.MODE_IN_CALL
+        if (inCall) ExternalPtt.stop("电话通话中，已停止外部 PTT")
+        val keepPhysicalTx = !inCall && ExternalPtt.canContinueInBackground()
         if (!keepPhysicalTx) {
             if (ExternalPtt.isActive()) ExternalPtt.stop("APP 进入后台，当前外部 PTT 已停止")
             uk.hamdigital.audio.VoiceTx.stop()
@@ -189,7 +194,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         ExternalPtt.setForeground(false)
-        unregisterExternalPttReceiver()
+        val keepBroadcastReceiver = vm.settingsReady.value && vm.settings.value.let {
+            it.externalPttEnabled && it.externalPttBroadcastEnabled && it.externalPttBackground
+        }
+        if (!keepBroadcastReceiver) unregisterExternalPttReceiver()
         uk.hamdigital.rig.IcomNet.enterBackground()
         stopTransmitForBackground()
         super.onPause()

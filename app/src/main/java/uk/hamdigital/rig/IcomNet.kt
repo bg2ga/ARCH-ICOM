@@ -1250,10 +1250,9 @@ object IcomNet {
     fun audioSourceLabel(): String = audioSourceLabelFor(Ic705.model.value.displayName, isGatewayConnection(), activeRouteName())
 
     fun powerOff() {
-        if (target?.gatewayMode == true) {
-            status.value = "${Ic705.model.value.displayName} 网关模式不支持远程软关机"
-            return
-        }
+        // Reached only from the explicit radio power button and its confirmation
+        // dialog. Exit/disconnect paths never call powerOff(), so a gateway
+        // session cannot be shut down merely by leaving the app.
         uk.hamdigital.core.PttLock.lock()
         uk.hamdigital.core.TxControl.stopAll()
         forceUnkey()

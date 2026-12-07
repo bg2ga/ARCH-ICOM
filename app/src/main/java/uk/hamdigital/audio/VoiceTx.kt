@@ -3,9 +3,7 @@ package uk.hamdigital.audio
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.media.AudioFormat
 import android.media.AudioRecord
-import android.media.MediaRecorder
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import uk.hamdigital.core.Settings
@@ -35,21 +33,10 @@ object VoiceTx {
             return false
         }
         val mySession = ++session
-        val min = AudioRecord.getMinBufferSize(12000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val input = try {
-            AudioRecord(MediaRecorder.AudioSource.MIC, 12000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 4800))
-        } catch (e: Exception) {
-            lastError.value = "麦克风初始化失败：" + (e.message ?: "未知错误")
-            return false
-        }
-        if (input.state != AudioRecord.STATE_INITIALIZED) {
-            input.release()
-            lastError.value = "麦克风初始化失败"
-            return false
-        }
-        try { input.startRecording() } catch (e: Exception) {
-            input.release()
-            lastError.value = "无法启动麦克风：" + (e.message ?: "未知错误")
+        val capture = TxMic.open(ctx)
+        val input = capture?.record
+        if (capture == null || input == null) {
+            lastError.value = TxMic.lastError.ifBlank { "麦克风初始化失败" }
             return false
         }
         if (!Transmitter.startStream(ctx, settings.callsign, 12000, "VOICE", mySession) || !Transmitter.streaming) {
@@ -61,17 +48,18 @@ object VoiceTx {
         recorder = input
         active.value = true
         thread = Thread({
-            val pcm = ShortArray(240)
+            val captured = ShortArray(capture.frameSamples)
             try {
                 while (active.value && session == mySession) {
-                    val n = input.read(pcm, 0, pcm.size)
+                    val n = input.read(captured, 0, captured.size)
                     if (n < 0) throw IllegalStateException("AudioRecord.read=$n")
                     if (n > 0 && active.value && session == mySession) {
+                        val pcm = TxMic.downsampleTo12k(captured, n, capture.profile.rate)
                         val gain = uk.hamdigital.core.TxControl.txLevel.coerceIn(0f, 1f)
                         if (gain < 0.999f) {
-                            for (i in 0 until n) pcm[i] = (pcm[i] * gain).toInt().coerceIn(-32768, 32767).toShort()
+                            for (i in pcm.indices) pcm[i] = (pcm[i] * gain).toInt().coerceIn(-32768, 32767).toShort()
                         }
-                        Transmitter.streamWrite(pcm, n)
+                        Transmitter.streamWrite(pcm, pcm.size)
                     }
                 }
             } catch (e: Exception) {
