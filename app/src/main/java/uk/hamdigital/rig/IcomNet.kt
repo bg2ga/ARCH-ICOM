@@ -1232,10 +1232,9 @@ object IcomNet {
     fun isGatewayConnection(): Boolean = target?.gatewayMode == true
 
     fun powerOff() {
-        if (target?.gatewayMode == true) {
-            status.value = "${Ic705.model.value.displayName} 网关模式不支持远程软关机"
-            return
-        }
+        // This is reached only from the explicit radio power button and its
+        // confirmation dialog. Disconnect/exit paths never call powerOff(), so
+        // a gateway session cannot be shut down merely by leaving the app.
         uk.hamdigital.core.PttLock.lock()
         uk.hamdigital.core.TxControl.stopAll()
         forceUnkey()

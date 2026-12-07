@@ -50,6 +50,9 @@ public final class HyteraPdc760Bridge {
     private static final String ACTION_MANAGER = "com.dream.service.3RD_PARTY_CALL_MANAGER_SERVICE";
     private static final String ACTION_THIRD_PARTY_PING = "android.intent.action.THIRD_PARTY_PING";
     private static final String ACTION_THIRD_PARTY_PONG = "android.intent.action.THIRD_PARTY_PONG";
+    private static final String ACTION_DREAM_COMMON_KEY = "com.dream.action.common_key_status";
+    private static final String ACTION_DREAM_COMMON_PHYSIC_KEY = "com.dream.action.common_physic_key_status";
+    private static final String ACTION_DREAM_SIDE_KEY = "com.dream.side.key.action";
     private static final String DESC_MANAGER = "com.dream.call.service.IDrmCallManagerService";
     private static final String DESC_CALL = "com.dream.callapi.IDrmCallSrvApi";
     private static final String DESC_POC_EX = "com.dream.callapi.IPocCallSrvApiEx";
@@ -69,6 +72,22 @@ public final class HyteraPdc760Bridge {
                 sendPong();
                 refreshCallbackFromHeartbeat();
             }
+        }
+    };
+
+    /** PDC680/PDC690/DREAM key broadcasts are a redundant PTT route. */
+    private final BroadcastReceiver dreamKeyReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (intent == null) return;
+            String action = intent.getAction();
+            if (!ACTION_DREAM_COMMON_KEY.equals(action) &&
+                    !ACTION_DREAM_COMMON_PHYSIC_KEY.equals(action) &&
+                    !ACTION_DREAM_SIDE_KEY.equals(action)) return;
+            int code = keyExtra(intent, "key_value", keyExtra(intent, "keyCode", -1));
+            if (code != 90 && code != 284) return;
+            int operation = keyExtra(intent, "key_operation", keyExtra(intent, "Operator", -1));
+            if (operation == 1) handlePtt(true);
+            else if (operation == 0) handlePtt(false);
         }
     };
 
@@ -163,8 +182,12 @@ public final class HyteraPdc760Bridge {
                 } else {
                     log("系统未返回 IPocCallSrvApiEx");
                 }
+                // IDrmCallSrvApi txn 49 is setRegisterStatus(Z), not merely a
+                // cosmetic notification. PDC690 requires it as the routing gate
+                // for physical PTT, so send it even if the optional POCEx listener
+                // registration is unavailable on a particular DREAM build.
+                if (callSrv != null) notifyConnected(true);
                 if (callSrv != null && pocEx != null && registered) {
-                    notifyConnected(true);
                     applyIdleDisplay(true);
                     // Clear any stale green/red LED left by a previous process
                     // or by the slow native POC release path.
@@ -220,6 +243,15 @@ public final class HyteraPdc760Bridge {
                 app.registerReceiver(pingReceiver, pingFilter, Context.RECEIVER_EXPORTED);
             else
                 app.registerReceiver(pingReceiver, pingFilter);
+
+            IntentFilter keyFilter = new IntentFilter();
+            keyFilter.addAction(ACTION_DREAM_COMMON_KEY);
+            keyFilter.addAction(ACTION_DREAM_COMMON_PHYSIC_KEY);
+            keyFilter.addAction(ACTION_DREAM_SIDE_KEY);
+            if (Build.VERSION.SDK_INT >= 33)
+                app.registerReceiver(dreamKeyReceiver, keyFilter, Context.RECEIVER_EXPORTED);
+            else
+                app.registerReceiver(dreamKeyReceiver, keyFilter);
         } catch (Throwable t) {
             log("注册 THIRD_PARTY_PING 接收器失败: " + t);
         }
@@ -279,9 +311,25 @@ public final class HyteraPdc760Bridge {
     }
 
     private static boolean isPdcDevice() {
-        String model = Build.MODEL == null ? "" : Build.MODEL.toUpperCase(Locale.US);
-        return model.equals("PDC760") || model.equals("PTC760") ||
-                model.equals("PDC680") || model.equals("PTC680") || model.equals("G2.0");
+        String model = Build.MODEL == null ? "" : Build.MODEL.trim().toUpperCase(Locale.US);
+        String manufacturer = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim().toUpperCase(Locale.US);
+        String[] exactFamilies = {"PDC760", "PTC760", "PDC680", "PTC680", "PDC690", "PTC690", "G2.0"};
+        for (String family : exactFamilies) {
+            if (model.equals(family) || model.startsWith(family + " ") ||
+                    model.startsWith(family + "-") || model.startsWith(family + "_") ||
+                    model.startsWith(family + ".")) return true;
+        }
+        return manufacturer.contains("HYTERA") &&
+                (model.startsWith("PDC6") || model.startsWith("PTC6"));
+    }
+
+    /** PDC680/PDC690 use the newer DREAM call-type mapping (8 = speaking, 9 = idle). */
+    private static boolean isDreamPocFamily() {
+        String model = Build.MODEL == null ? "" : Build.MODEL.trim().toUpperCase(Locale.US);
+        return model.equals("PDC680") || model.startsWith("PDC680 ") || model.startsWith("PDC680-") ||
+                model.equals("PTC680") || model.startsWith("PTC680 ") || model.startsWith("PTC680-") ||
+                model.equals("PDC690") || model.startsWith("PDC690 ") || model.startsWith("PDC690-") ||
+                model.equals("PTC690") || model.startsWith("PTC690 ") || model.startsWith("PTC690-");
     }
 
     public static void install(Context context) {
@@ -516,18 +564,21 @@ public final class HyteraPdc760Bridge {
                 clearNetworkReceiveNative();
             }
             setOfficialLed(LED_TRANSMIT);
-            // Do not start or end a native POC call here.  The PDC760 treats
-            // that path as a terminal recording/voice-call session; the app
-            // only needs visual POC state while it sends audio over IC-705.
-            setCallingContact(channelName, 5);
+            // Do not start or end a native POC voice call here. PDC760 uses
+            // type 5 for its visual state; PDC680/PDC690/DREAM uses 8 for
+            // "speaking" and 9 for idle. This is presentation only and does
+            // not ask the terminal to start its own recorder.
+            int txType = isDreamPocFamily() ? 8 : 5;
+            setCallingContact(channelName, txType);
             setDefaultContactName(channelName);
-            publishNativeDisplay(true, 5, true);
+            publishNativeDisplay(true, txType, true);
             pocActive = true;
         } else {
             // Visual-only idle state, without starting a native recorder.
-            setCallingContact("", 7);
+            int idleType = isDreamPocFamily() ? 9 : 7;
+            setCallingContact("", idleType);
             setDefaultContactName(channelName);
-            publishNativeDisplay(false, 7, true);
+            publishNativeDisplay(false, idleType, true);
             pocActive = false;
             setOfficialLed(LED_IDLE);
         }
@@ -592,10 +643,10 @@ public final class HyteraPdc760Bridge {
         if (callSrv == null || channelName == null || channelName.trim().isEmpty()) return;
         if (!pocActive && !hwTx) {
             try { boolBoolCall(callSrv, DESC_CALL, 44, false, false); } catch (Throwable ignored) {}
-            setCallingContact("", 7);
+            setCallingContact("", isDreamPocFamily() ? 9 : 7);
             setDefaultContactName(channelName);
         }
-        publishNativeDisplay(false, 7, force);
+        publishNativeDisplay(false, isDreamPocFamily() ? 9 : 7, force);
     }
 
     private void notifyPocActive(boolean active) {
@@ -979,6 +1030,19 @@ public final class HyteraPdc760Bridge {
 
     private static String safe(String value, String fallback) {
         return value == null || value.trim().isEmpty() ? fallback : value.trim();
+    }
+
+    private static int keyExtra(Intent intent, String key, int fallback) {
+        if (intent == null || !intent.hasExtra(key)) return fallback;
+        try {
+            return intent.getIntExtra(key, fallback);
+        } catch (Throwable ignored) {}
+        try {
+            String value = intent.getStringExtra(key);
+            return value == null ? fallback : Integer.parseInt(value.trim());
+        } catch (Throwable ignored) {
+            return fallback;
+        }
     }
 
     private static String shortError(Throwable t) {

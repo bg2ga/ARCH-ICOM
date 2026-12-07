@@ -172,9 +172,9 @@ class MainActivity : ComponentActivity() {
     private fun stopTransmitForBackground() {
         val settings = vm.settings.value
         val audioMode = getSystemService(android.media.AudioManager::class.java)?.mode ?: android.media.AudioManager.MODE_NORMAL
-        val inCommunication = audioMode != android.media.AudioManager.MODE_NORMAL
-        if (inCommunication) ExternalPtt.stop("通话或通信音频模式，已停止外部 PTT")
-        val keepPhysicalTx = !inCommunication && ExternalPtt.canContinueInBackground()
+        val inCall = audioMode == android.media.AudioManager.MODE_IN_CALL
+        if (inCall) ExternalPtt.stop("电话通话中，已停止外部 PTT")
+        val keepPhysicalTx = !inCall && ExternalPtt.canContinueInBackground()
         if (!keepPhysicalTx) {
             if (ExternalPtt.isActive()) ExternalPtt.stop("APP 进入后台，当前外部 PTT 已停止")
             uk.hamdigital.audio.VoiceTx.stop()

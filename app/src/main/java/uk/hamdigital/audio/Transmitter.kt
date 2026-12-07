@@ -39,7 +39,7 @@ object Transmitter {
 
     /** Why sending is not possible now, or null if it is. */
     fun blocked(ctx: Context, callsign: String): String? = when {
-        uk.hamdigital.core.TxSafety.inCommunicationMode() -> "通话或通信音频模式中禁止发射"
+        uk.hamdigital.core.TxSafety.inCommunicationMode() -> "电话通话中禁止发射"
         uk.hamdigital.core.PttLock.locked.value -> "PTT 已锁定，请先解锁"
         callsign.isBlank() -> "请先在设置中填写呼号"
         !uk.hamdigital.core.TxControl.licensed -> "请先在设置中确认发射许可提示"

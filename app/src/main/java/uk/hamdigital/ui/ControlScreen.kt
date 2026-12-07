@@ -170,6 +170,8 @@ fun ControlScreen(vm: MainViewModel) {
     var fpsDialog by rememberSaveable { mutableStateOf(false) }
     var powerOffAsk by rememberSaveable { mutableStateOf(false) }
     val gatewayConnection = IcomNet.isGatewayConnection()
+    val hyteraHardware = uk.hamdigital.ExternalPttBroadcasts.isHyteraPlatform()
+    val controlScroll = rememberScrollState()
     var channelName by rememberSaveable { mutableStateOf("") }
     var meterMode by rememberSaveable { mutableIntStateOf(0) }
     val channels = remember(settings.savedChannels) { parseChannels(settings.savedChannels) }
@@ -389,8 +391,8 @@ fun ControlScreen(vm: MainViewModel) {
 
     if (powerOffAsk) AlertDialog(
         onDismissRequest = { powerOffAsk = false },
-        title = { uk.hamdigital.ui.Text("软关机") },
-        text = { uk.hamdigital.ui.Text("确定要让当前电台软关机吗？关机后远程会话会断开。") },
+        title = { uk.hamdigital.ui.Text(if (gatewayConnection) "网关电台软关机" else "软关机") },
+        text = { uk.hamdigital.ui.Text(if (gatewayConnection) "确定要让网关对应的电台软关机吗？关机后远程会话会断开，下次使用前需要重新打开电台电源。" else "确定要让当前电台软关机吗？关机后远程会话会断开。") },
         confirmButton = { TextButton({ powerOffAsk = false; Thread({ IcomNet.powerOff() }, "arch-power-off").start() }) { uk.hamdigital.ui.Text("关机", color = Pal.Red) } },
         dismissButton = { TextButton({ powerOffAsk = false }) { uk.hamdigital.ui.Text("取消") } },
     )
@@ -468,12 +470,19 @@ fun ControlScreen(vm: MainViewModel) {
     }
 
     ModeFrame("ARCH-ICOM", { vm.back() }, showBack = false, titleBadge = "海能达", actions = {
-        if (!gatewayConnection) {
-            val powerColor = if (connected) Pal.Green else Pal.Red
-            ArchPressable(onClick = { if (connected) powerOffAsk = true else vm.show(Screen.Connect) }, modifier = Modifier.size(28.dp), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(28.dp).clip(CircleShape).background(powerColor.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.PowerSettingsNew, if (connected) "软关机" else "软开机", tint = powerColor, modifier = Modifier.size(16.dp))
-                }
+        val powerColor = if (connected) Pal.Green else Pal.Red
+        ArchPressable(
+            onClick = { if (connected) powerOffAsk = true else vm.show(Screen.Connect) },
+            modifier = Modifier.size(28.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.size(28.dp).clip(CircleShape).background(powerColor.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                Icon(
+                    Icons.Filled.PowerSettingsNew,
+                    if (connected) "软关机" else "软开机",
+                    tint = powerColor,
+                    modifier = Modifier.size(16.dp),
+                )
             }
         }
         ArchPressable(onClick = { vm.show(Screen.SettingsPage) }, modifier = Modifier.size(28.dp), contentAlignment = Alignment.Center) {
@@ -488,7 +497,9 @@ fun ControlScreen(vm: MainViewModel) {
         }
     }) {
         Column(
-            Modifier.fillMaxSize().padding(top = 1.dp, bottom = 2.dp),
+            Modifier.fillMaxSize()
+                .then(if (hyteraHardware) Modifier else Modifier.verticalScroll(controlScroll))
+                .padding(top = 1.dp, bottom = 2.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             ArchCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 5.dp, vertical = 4.dp)) {

@@ -6,10 +6,11 @@ import org.junit.Test
 
 class HyteraPttTest {
     @Test fun pdc760HardwarePttKeyCodesAreCovered() {
-        assertEquals(setOf(90, 91, 92), ExternalPttBroadcasts.HYTERA_KEY_CODES)
+        assertEquals(setOf(90, 91, 92, 284), ExternalPttBroadcasts.HYTERA_KEY_CODES)
         assertTrue(ExternalPttBroadcasts.isHyteraPttKey(90))
         assertTrue(ExternalPttBroadcasts.isHyteraPttKey(91))
         assertTrue(ExternalPttBroadcasts.isHyteraPttKey(92))
+        assertTrue(ExternalPttBroadcasts.isHyteraPttKey(284))
     }
 
     @Test fun hyteraSystemPttBroadcastIsRegistered() {

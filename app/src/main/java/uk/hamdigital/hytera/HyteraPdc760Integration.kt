@@ -1,13 +1,12 @@
 package uk.hamdigital.hytera
 
+import java.util.Locale
 import android.content.Context
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
 import android.util.Log
 import uk.hamdigital.ExternalPtt
-import java.util.Locale
 
 object HyteraPdc760Integration {
     private lateinit var context: Context
@@ -33,10 +32,7 @@ object HyteraPdc760Integration {
         }
     }
 
-    private fun supported(): Boolean {
-        val model = Build.MODEL?.uppercase(Locale.US).orEmpty()
-        return model in setOf("PDC760", "PTC760", "PDC680", "PTC680", "G2.0")
-    }
+    private fun supported(): Boolean = uk.hamdigital.ExternalPttBroadcasts.isHyteraPlatform()
 
     fun install(context: Context) {
         if (!supported()) return

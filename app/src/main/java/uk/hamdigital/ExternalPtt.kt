@@ -249,8 +249,8 @@ object ExternalPtt {
         }
         val ctx = appContext ?: return false
         val audioMode = ctx.getSystemService(AudioManager::class.java)?.mode ?: AudioManager.MODE_NORMAL
-        if (audioMode != AudioManager.MODE_NORMAL) {
-            status.value = "通话或通信音频模式中禁止发射"
+        if (audioMode == AudioManager.MODE_IN_CALL) {
+            status.value = "电话通话中禁止发射"
             return false
         }
         val ok = VoiceTx.start(ctx, configured)

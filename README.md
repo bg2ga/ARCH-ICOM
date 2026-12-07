@@ -1,28 +1,34 @@
-# ARCH-ICOM 海能达版 1.0.20-HYTERA
+# ARCH ICOM高级版
 
-ARCH ICOM 远程控制客户端。
+ARCH ICOM高级版是原 ARCH-705 标准版 `2.5.0` 的原地升级产品。应用继续使用：
 
-## 发布信息
+- Application ID：`cn.arch.ic705remote`
+- 原 ARCH 签名证书：`f442665a4a9c89c36ba8027aaa85063e839932a2d5dd47e90d0d69c911d52a97`
+- 原 OTA 清单：`https://hljrsa.cn:50113/releases/ota/ic705-remote-version.json`
 
-- Git 分支：`hytera`
-- Application ID：`cn.arch.icom.hytera`
-- 当前版本：`1.0.20-HYTERA / versionCode 21`
-- 正式源码包 SHA-256：`a460e2d82ab4e9450245c2b1e157567a788ff958e743e3f854bc2c007f95c5ad`
-- APK SHA-256：`6782fb3e7ab48222dccf99ffd2be897ca899a32efe47e8da14dd9ced08cdf438`
+因此原 ARCH-705 用户可保留本机已保存的地址、账号、密码、频道和设置。
 
-## 本版更新
+## 功能
 
-- 新增按住发射/点按发射两种发射方式。
-- 修复 IC-7300 官方 RS-BA1 网关第二次 PTT 没有音频。
-- 停止发射时显式清除 TX 音频流和 PTT 状态。
-- 频谱顶部功能改为单行紧凑布局。
+- 标准 IC-705 直连：UDP 50001/50002/50003、CI-V、音频、频谱、S 表、PTT、频率、12 个标准模式和常用控制。
+- ARCH ICOM 多机型能力：IC-705、IC-7300MK2、IC-9700 直连；IC-7300 原版通过用户自有 RS-BA1 Server PC 网关。
+- IC-9700 双 VFO、Main/Sub、频谱源、双接收和特殊功能矩阵。
+- 多电台档案、自动连接、日志、频道、后台驻留、悬浮 PTT 和 OTA。
+- 不包含手机端 SDR/DSP 数字语音或数据模式解码器；不包含 DSD-neo、mbelib、libsndfile、`libhamdigital`、`libhamrade`、`src/main/cpp` 或 `src/main/jniLibs`。
+
+## 版本
+
+- 当前版本：`1.0.4-HYTERA / versionCode 5`
+- APK：由 96 构建服务器生成
 
 ## 构建
 
-`./gradlew clean testDebugUnitTest lintDebug assembleRelease`
+只在 96 的 Android Builder 容器中构建：
 
-正式签名材料不包含在仓库中。详细说明见 `BUILD-INSTRUCTIONS.md` 和 `docs/RELEASE-1.0.20-HYTERA.md`。
+```bash
+build-advanced.sh
+```
 
 ## 许可
 
-GNU GPL v3.0。第三方声明见 `THIRD_PARTY_NOTICES.md`。
+GNU GPL v3.0。第三方组件和许可证见 `THIRD_PARTY_NOTICES.md`。

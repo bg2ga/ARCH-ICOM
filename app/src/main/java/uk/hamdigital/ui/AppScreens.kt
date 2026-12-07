@@ -22,6 +22,7 @@ fun AppScreens(vm: MainViewModel) {
     Box(Modifier.fillMaxSize()) {
         AppSurface {
             AnimatedContent(
+                modifier = Modifier.fillMaxSize(),
                 targetState = screen,
                 transitionSpec = {
                     (fadeIn(tween(220)) + slideInHorizontally(tween(260)) { it / 14 }) togetherWith
