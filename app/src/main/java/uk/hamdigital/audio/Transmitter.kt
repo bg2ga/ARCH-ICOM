@@ -292,6 +292,13 @@ object Transmitter {
         if (!streamOn) return
         streamWriteCount++
         if (Ic705.net) {                              // to 12 kHz (linear), into the network queue
+            // A 12 kHz stream is already at the ICOM rate. Running it through
+            // the fractional interpolator would emit an extra sample every
+            // 20 ms and make the TX FIFO drift.
+            if (streamRate == 12_000) {
+                uk.hamdigital.rig.IcomNet.streamPush(s, n)
+                return
+            }
             val step = streamRate / 12000.0; val out = ShortArray((n / step).toInt() + 2); var m = 0
             for (i in 0 until n) { val cur = s[i]
                 while (rsT <= 1.0 && m < out.size) { out[m++] = (rsPrev + (cur - rsPrev) * rsT).toInt().toShort(); rsT += step }

@@ -110,6 +110,11 @@ public class IcomAudioUdp extends AudioUdp {
     // TX_BUFFER_SIZE samples (20 ms) every 20 ms while PTT is on - silence if the queue has run dry.
     private final short[] txFifo = new short[12000 * 2];
     private int txHead = 0, txCount = 0;
+    // Hold a short amount of microphone audio before starting the network
+    // stream. This covers capture/scheduler jitter and the first radio-side
+    // buffer fill, without adding a noticeable conversational delay.
+    private static final int TX_PREBUFFER_SAMPLES = 12_000 * 60 / 1000; // 60 ms
+    private static final long TX_PRIME_MAX_WAIT_MS = 250L;
     private final java.util.concurrent.atomic.AtomicBoolean streaming = new java.util.concurrent.atomic.AtomicBoolean(false);
     private volatile Thread streamThread;
     private volatile long streamPackets;
@@ -138,8 +143,21 @@ public class IcomAudioUdp extends AudioUdp {
             short[] samples = new short[IComPacketTypes.TX_BUFFER_SIZE];
             byte[] audioPacket = new byte[IComPacketTypes.TX_BUFFER_SIZE * 2];
             long next = System.currentTimeMillis();
+            boolean primed = false;
+            long primeStart = System.currentTimeMillis();
             try {
                 while (streaming.get() && streamGeneration.get() == generation) {
+                    if (!primed) {
+                        int queued;
+                        synchronized (this) { queued = txCount; }
+                        if (queued < TX_PREBUFFER_SAMPLES &&
+                                System.currentTimeMillis() - primeStart < TX_PRIME_MAX_WAIT_MS) {
+                            try { Thread.sleep(5); } catch (InterruptedException e) { break; }
+                            continue;
+                        }
+                        primed = true;
+                        next = System.currentTimeMillis();
+                    }
                     pullTxAudio(samples);
                     for (int j = 0; j < samples.length; j++) System.arraycopy(IComPacketTypes.shortToBigEndian(samples[j]), 0, audioPacket, j * 2, 2);
                     sendTrackedPacket(IComPacketTypes.AudioPacket.getTxAudioPacket(audioPacket, (short) 0, localId, remoteId, nextInnerSeq()));
@@ -209,7 +227,8 @@ public class IcomAudioUdp extends AudioUdp {
     // packets are held briefly in sequence order; a missing one is asked for again (a retransmit request, type 0x01 with
     // its sequence number); if it has still not come when its turn is up (RX_HOLD packets later), its 20 ms is filled
     // with silence, so everything after it keeps its time.
-    private static final int RX_HOLD = 10;                       // packets held for a missing one before cellular jitter is filled
+    private static final int RX_HOLD = 15;                       // 300 ms: wait longer for a retransmitted mobile packet
+    private static final long RX_RETRY_MS = 40L;                 // ask again sooner while the gap is still recoverable
     private final java.util.TreeMap<Integer, byte[]> rxHeld = new java.util.TreeMap<>(); // waiting, by distance from rxNext
     private final java.util.HashMap<Integer, Long> rxAsked = new java.util.HashMap<>(); // sequence -> last retransmit request
     private int rxNext = -1;                                     // the sequence number due next (-1: not yet known)
@@ -238,7 +257,7 @@ public class IcomAudioUdp extends AudioUdp {
                     int s = (rxNext + k) & 0xFFFF;
                     if (!rxHeld.containsKey(k)) {
                         Long askedAt = rxAsked.get(s);
-                        if (askedAt == null || now - askedAt >= 80L) {
+                        if (askedAt == null || now - askedAt >= RX_RETRY_MS) {
                             sendUntrackedPacket(IComPacketTypes.ControlPacket.toBytes(IComPacketTypes.CMD_RETRANSMIT, (short) s, localId, remoteId));
                             rxAsked.put(s, now);
                         }
