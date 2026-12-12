@@ -31,8 +31,8 @@ android {
         applicationId = "cn.arch.ic705remote"              // installed app id
         minSdk = 26                                  // Android 8.0 and newer
         targetSdk = 35                               // Android 15 behaviour
-        versionCode = 73
-        versionName = "3.2.9"
+        versionCode = 74
+        versionName = "3.2.10"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") } // phones and tablets (ARM); x86_64 (the emulator, a few old Intel tablets) left out from 0.12.0: 28 MB smaller - add it back here to run in the emulator
     }
 
