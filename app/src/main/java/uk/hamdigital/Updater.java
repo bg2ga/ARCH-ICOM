@@ -29,7 +29,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Secure OTA updater for ARCH-ICOM海能达. */
+/** Secure OTA updater for ARCH-ICOM on Hytera terminals. */
 public final class Updater {
     public interface StatusListener { void onStatus(String status); }
 

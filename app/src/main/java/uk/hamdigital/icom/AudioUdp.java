@@ -1,6 +1,6 @@
 package uk.hamdigital.icom;
 /**
- * 处理音频流的基本类。
+ * Base class for UDP audio streams.
  * @author BGY70Z
  * @date 2023-08-26
  */

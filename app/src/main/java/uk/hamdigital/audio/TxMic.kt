@@ -5,13 +5,23 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import uk.hamdigital.ExternalPttBroadcasts
+import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.min
+import kotlin.math.pow
 
 /** Robust phone/accessory microphone capture for ICOM WLAN transmit audio. */
 internal object TxMic {
     data class Profile(val name: String, val source: Int, val rate: Int)
-    data class Capture(val record: AudioRecord, val profile: Profile) {
+    class Capture(val record: AudioRecord, val profile: Profile, private val route: Pdc690MicRoute?) {
         val frameSamples: Int get() = maxOf(1, profile.rate / 50)
+
+        fun close() {
+            route?.close()
+            runCatching { record.stop() }
+            runCatching { record.release() }
+        }
     }
 
     @Volatile var lastError: String = ""
@@ -29,12 +39,14 @@ internal object TxMic {
     /** Open the best available 48 kHz profile, with 16/12 kHz fallbacks. */
     fun open(ctx: Context): Capture? {
         lastError = ""
-        val mode = ctx.getSystemService(AudioManager::class.java)?.mode ?: AudioManager.MODE_NORMAL
+        val audio = ctx.getSystemService(AudioManager::class.java)
+        val mode = audio?.mode ?: AudioManager.MODE_NORMAL
         val order = if (mode == AudioManager.MODE_IN_COMMUNICATION) {
             listOf(profiles[3], profiles[0], profiles[1], profiles[2], profiles[4], profiles[5])
         } else profiles
         for (p in order) {
             var input: AudioRecord? = null
+            var route: Pdc690MicRoute? = null
             try {
                 val min = AudioRecord.getMinBufferSize(p.rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 if (min <= 0) continue
@@ -50,14 +62,55 @@ internal object TxMic {
                     input.release()
                     continue
                 }
+                if (audio != null && ExternalPttBroadcasts.isPdc690()) {
+                    route = Pdc690MicRoute(audio, input)
+                    route.start()
+                }
                 input.startRecording()
-                return Capture(input, p)
+                if (input.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    route?.close()
+                    input.release()
+                    continue
+                }
+                return Capture(input, p, route)
             } catch (_: Throwable) {
+                route?.close()
                 runCatching { input?.release() }
             }
         }
-        lastError = "麦克风初始化失败（已尝试 48k/16k/12k）"
+        lastError = "无法启动麦克风，请检查录音权限和音频设备"
         return null
+    }
+
+    /** Include the magnitude of Short.MIN_VALUE without overflowing PCM16. */
+    fun peak(samples: ShortArray, count: Int = samples.size): Int {
+        var maximum = 0
+        for (i in 0 until count) maximum = maxOf(maximum, abs(samples[i].toInt()))
+        return maximum
+    }
+
+    /** One gain envelope per press. Never normalize quiet frames or carry attenuation into another call. */
+    class VoiceGain(boostDb: Int) {
+        private val boost = 10.0.pow(boostDb.coerceIn(0, 18) / 20.0)
+        private var attenuation = 1.0
+
+        fun frame(input: ShortArray, count: Int, rate: Int, level: Float): ShortArray {
+            val pcm = downsampleTo12k(input, count, rate)
+            if (pcm.isEmpty()) return pcm
+            val gain = level.coerceIn(0f, 1f) * boost
+            if (boost == 1.0) {
+                if (gain < 1.0) for (i in pcm.indices) pcm[i] = (pcm[i] * gain).toInt().toShort()
+                return pcm
+            }
+            // Limit the entire frame to -3 dBFS before converting to PCM16. Recover over 250 ms.
+            val peak = peak(pcm) * gain
+            val ceiling = if (peak > 23170.0) 23170.0 / peak else 1.0
+            val start = min(attenuation, ceiling)
+            attenuation = min(ceiling, 1.0 - (1.0 - start) * exp(-pcm.size / 3000.0))
+            val step = (attenuation - start) / pcm.size
+            for (i in pcm.indices) pcm[i] = (pcm[i] * gain * (start + i * step)).toInt().toShort()
+            return pcm
+        }
     }
 
     /** Convert a captured frame to the ICOM 12 kHz PCM16 stream. */

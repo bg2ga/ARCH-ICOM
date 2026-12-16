@@ -1,6 +1,6 @@
 package uk.hamdigital.icom;
 /**
- * WIFI模式下iCom电台操作。
+ * Provides access to Icom radios over Wi-Fi.
  *
  * @author BGY70Z
  * @date 2023-03-20
@@ -53,13 +53,13 @@ public abstract class WifiRig {
     public abstract void sendWaveData(float[] data);
 
     /**
-     * 关闭各种连接，以及音频
+     * Closes the radio connections and stops audio playback.
      */
     public abstract void close();
 
 
     /**
-     * 打开音频，流方式。当收到音频流的时候，播放数据
+     * Opens a streaming audio track for received samples.
      */
     public void openAudio() {
         if (audioTrack != null) closeAudio();
@@ -80,7 +80,7 @@ public abstract class WifiRig {
     }
 
     /**
-     * 关闭音频
+     * Stops audio playback and clears the track reference.
      */
     public void closeAudio() {
         if (audioTrack != null) {

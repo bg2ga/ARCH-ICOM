@@ -1,6 +1,6 @@
 package uk.hamdigital.icom;
 /**
- * ICom的控制流。
+ * Control stream for Icom network sessions.
  *
  * @author BGY70Z
  * @date 2023-03-20
@@ -19,8 +19,16 @@ public class IcomControlUdp extends ControlUdp {
 
     public IcomControlUdp(String userName, String password, String remoteIp, int remotePort,
                           int civRigPortOverride, int audioRigPortOverride, Network preferredNetwork, boolean gatewayMode) {
+        this(userName, password, remoteIp, remotePort, civRigPortOverride, audioRigPortOverride,
+                preferredNetwork, gatewayMode, null);
+    }
+
+    IcomControlUdp(String userName, String password, String remoteIp, int remotePort,
+                   int civRigPortOverride, int audioRigPortOverride, Network preferredNetwork, boolean gatewayMode,
+                   IcomDatagram.Factory factory) {
         super(userName,password,remoteIp,remotePort,gatewayMode);
         this.preferredNetwork = preferredNetwork;
+        this.datagramFactory = factory;
         this.civRigPortOverride = civRigPortOverride;
         this.audioRigPortOverride = audioRigPortOverride;
         if (gatewayMode) {
@@ -29,6 +37,8 @@ public class IcomControlUdp extends ControlUdp {
 
         civUdp = new IcomCivUdp();
         audioUdp = new IcomAudioUdp();
+        civUdp.datagramFactory = factory;
+        audioUdp.datagramFactory = factory;
         if (gatewayMode) {
             civUdp.preferredLocalPort = civRigPortOverride > 0 ? civRigPortOverride : 50002;
             audioUdp.preferredLocalPort = audioRigPortOverride > 0 ? audioRigPortOverride : 50003;
@@ -44,10 +54,8 @@ public class IcomControlUdp extends ControlUdp {
 
 
     /**
-     * 处理电台发送过来的connInfo（0x90）数据包，电台发送0x90包有两次，第一次busy=0,第二次busy=1。
-     * 在0x90数据包中取macAddress，电台名称
-     *
-     * @param data 0x90数据包
+     * Reads the radio name, MAC address, and busy flag from the 0x90-byte connection packet.
+     * The radio sends the packet first with the busy flag clear and again with it set.
      */
     @Override
     public void onReceiveConnInfoPacket(byte[] data) {
@@ -55,17 +63,16 @@ public class IcomControlUdp extends ControlUdp {
         rigIsBusy = IComPacketTypes.ConnInfoPacket.getBusy(data);
         rigName = IComPacketTypes.ConnInfoPacket.getRigName(data);
 
-        if (!rigIsBusy) {//说明是第一次收到0x90数据包，要回复一个x090数据包
+        if (!rigIsBusy) { // Reply only to the initial connection packet.
             sendTrackedPacket(
                     IComPacketTypes.ConnInfoPacket.connInfoPacketData(data, (short) 0
                             , localId, remoteId
                             , (byte) 0x01, (byte) 0x03, nextInnerSeq(), localToken, rigToken
                             , rigName, userName
-                            , IComPacketTypes.AUDIO_RX_SAMPLE_RATE//接收 PCM：IC-705 WLAN 实测 48000
-                            , IComPacketTypes.AUDIO_SAMPLE_RATE//发射12000采样率
+                            , IComPacketTypes.AUDIO_RX_SAMPLE_RATE // 48 kHz receive PCM on the IC-705 WLAN interface.
+                            , IComPacketTypes.AUDIO_SAMPLE_RATE // 12 kHz transmit PCM.
                             , civUdp.localPort, audioUdp.localPort
-                            , IComPacketTypes.XIEGU_TX_BUFFER_SIZE));//0x96是wfView常用的缓冲区长度
-                            //, IComPacketTypes.TX_BUFFER_SIZE));//0xf0是之前测试的缓冲区长度
+                            , IComPacketTypes.XIEGU_TX_BUFFER_SIZE)); // Match the 0x96 buffer size used by wfview.
         }
     }
 

@@ -3,8 +3,16 @@ package uk.hamdigital.rig
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import uk.hamdigital.core.RigModels
 
 class Ic705CodecTest {
+    @Test fun dtcsPolarityUsesTheHighNibbleForTransmit() {
+        assertEquals(0x00, Ic705Codec.dtcsPolarity(false, false))
+        assertEquals(0x10, Ic705Codec.dtcsPolarity(true, false))
+        assertEquals(0x01, Ic705Codec.dtcsPolarity(false, true))
+        assertEquals(0x11, Ic705Codec.dtcsPolarity(true, true))
+    }
+
     @Test fun levelEncodingMatchesIcomTwoByteBcd() {
         assertArrayEquals(intArrayOf(0x01, 0x00), Ic705Codec.levelBcd(100))
         assertArrayEquals(intArrayOf(0x01, 0x28), Ic705Codec.levelBcd(128))
@@ -39,6 +47,25 @@ class Ic705CodecTest {
         assertArrayEquals(intArrayOf(0x00, 0x00, 0x05), Ic705Codec.repeaterOffsetBcd(5_000_000L))
         assertEquals(600_000L, Ic705Codec.normalizedOffsetHz(600_049L))
         assertEquals(9_999_900L, Ic705Codec.normalizedOffsetHz(20_000_000L))
+    }
+
+    @Test fun ic9700PreservesSixDigitOffsetsOnTheTarget23cmBand() {
+        val model = RigModels.IC9700
+        val target = 1_295_000_000L
+        val bytes = Ic705Codec.repeaterOffsetBcd(20_000_000L, model, target)
+        assertArrayEquals(intArrayOf(0x00, 0x00, 0x20), bytes)
+        val readback = Ic705Codec.offsetValue(bytes.toList())
+        assertEquals(20_000_000L, Ic705Codec.normalizedOffsetHz(readback, model, target))
+        assertEquals(20_000_100L, Ic705Codec.normalizedOffsetHz(20_000_050L, model, target))
+        assertEquals(99_999_900L, Ic705Codec.normalizedOffsetHz(100_000_000L, model, target))
+    }
+
+    @Test fun extendedOffsetsRequireBothIc9700And23cm() {
+        for (target in listOf(0L, 145_000_000L, 438_710_000L)) {
+            assertEquals(9_999_900L, Ic705Codec.normalizedOffsetHz(20_000_000L, RigModels.IC9700, target))
+        }
+        assertArrayEquals(intArrayOf(0x99, 0x99, 0x09),
+            Ic705Codec.repeaterOffsetBcd(20_000_000L, RigModels.IC905, 1_295_000_000L))
     }
 
     @Test fun duplexOffUsesSimplexModeNotSplitOff() {

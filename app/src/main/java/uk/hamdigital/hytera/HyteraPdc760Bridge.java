@@ -26,15 +26,15 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * PDC760 / 海能达 NB 双模终端兼容桥。
+ * Connects the PDC760 and other Hytera dual-mode terminals to the narrowband service.
  *
- * 该实现只编译到 HYTERA_EDITION 并在运行时启用。它按 HyTalk 的 NB 路径绑定：
+ * The bridge resolves the following service interfaces at runtime.
  * com.dream.service.3RD_PARTY_CALL_MANAGER_SERVICE
  * -> IDrmCallManagerService
  * -> IDrmCallSrvApi / IPocCallSrvApiEx
  * -> IPocCallSrvListener
  *
- * 已确认的 AIDL 事务号：
+ * AIDL transaction IDs
  * Manager.K() = 3, Manager.J() = 6
  * PocEx.register callback = 4, set client version = 6, get version = 7
  * CallSrv.notifyPocConnected = 49, setDefaultContactName = 51,
@@ -311,6 +311,8 @@ public final class HyteraPdc760Bridge {
     }
 
     private static boolean isPdcDevice() {
+        // Pdc690Dream owns this model's service, callbacks and display.
+        if (uk.hamdigital.ExternalPttBroadcasts.isPdc690()) return false;
         String model = Build.MODEL == null ? "" : Build.MODEL.trim().toUpperCase(Locale.US);
         String manufacturer = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim().toUpperCase(Locale.US);
         String[] exactFamilies = {"PDC760", "PTC760", "PDC680", "PTC680", "PDC690", "PTC690", "G2.0"};
@@ -348,8 +350,8 @@ public final class HyteraPdc760Bridge {
         b.callsign = safe(cs, "");
         b.terminalId = safe(id, "");
         b.ensureBound();
-        // updateModeLabel() 会被心跳和页面刷新重复调用；只有频道真的变化时才
-        // 重写系统 POC 状态，避免每次心跳都清一次通话状态。
+        // Heartbeats and UI refreshes both call updateModeLabel(). Update the native
+        // POC state only when the channel changes to avoid clearing active calls.
         if (b.connected && !b.pocActive && !hwTx
                 && (changed || !nextName.equals(b.lastPocDisplayName) || b.lastPocDisplayStatus != 0)) {
             b.applyIdleDisplay(true);
@@ -403,7 +405,7 @@ public final class HyteraPdc760Bridge {
         if (!true) return;
         if (false) return;
         if (!engineBound) ensureEngineBound();
-        // 不等待引擎绑定成功，管理器和引擎并行连接；管理器绑定本身也会拉起系统 App。
+        // Bind the manager and engine in parallel. Binding the manager also starts the system app.
         if (connected || binding) return;
         long now = System.currentTimeMillis();
         if (now - lastBindAt < 1200L) return;
@@ -584,7 +586,7 @@ public final class HyteraPdc760Bridge {
         }
     }
 
-    /** 更新待机/切组显示。先结束上一次 POC 通话状态，再写当前频道，避免旧组残留。 */
+    /** Reschedules the timeout that clears the receive indicator after network audio stops. */
     private void scheduleReceiveTimeout(long delayMs) {
         ui.removeCallbacks(receiveTimeout);
         ui.postDelayed(receiveTimeout, Math.max(1L, delayMs));
@@ -620,8 +622,7 @@ public final class HyteraPdc760Bridge {
         }
         String who = safe(speaker, channelName);
         try {
-            // Exact PDC760 path used by working Hytera internal 3.3.65:
-            // POCEx transaction 8 with priority 3 + callType 6.
+            // On the PDC760, Hytera 3.3.65 uses POCEx transaction 8 with priority 3 and call type 6.
             boolIntIntCall(ex, DESC_POC_EX, 8, true, 3, 6);
             setCallingContact(who, 6);
             setDefaultContactName(channelName);
@@ -639,6 +640,7 @@ public final class HyteraPdc760Bridge {
         log("网络接收状态已清除（绿灯熄灭）");
     }
 
+    /** Clears the previous POC call before displaying the current channel on standby or group change. */
     private synchronized void applyIdleDisplay(boolean force) {
         if (callSrv == null || channelName == null || channelName.trim().isEmpty()) return;
         if (!pocActive && !hwTx) {
@@ -658,18 +660,18 @@ public final class HyteraPdc760Bridge {
                 boolean allowed = boolIntCall(call, DESC_CALL, 54, 0);
                 log("isPocAllowedInitiateCall=" + allowed);
                 if (!allowed) {
-                    // 仍尝试提升 POC 状态；部分 PDC760 固件在 POC 刚绑定时会短暂返回 false。
+                    // Continue activation because some PDC760 firmware briefly returns false after binding.
                     log("系统短暂拒绝 POC 优先级，继续尝试激活");
                 }
                 if (sdkVersion > 1 && ex != null) {
                     boolIntIntCall(ex, DESC_POC_EX, 8, true, 0, 5);
                 } else {
-                    // PDC760 的 SDK 返回 0，海能达官方 NB 路径使用事务 56。
+                    // The PDC760 reports SDK version 0 and uses transaction 56 for narrowband calls.
                     boolIntPairCall(call, DESC_CALL, 56, true, 0);
                 }
             } else {
-                // 官方 NB 结束通话路径是事务 44；不要再额外写 POCEx false，
-                // 否则部分固件会把状态留在一个未结束的 POC 通话里。
+                // Transaction 44 ends the native POC call. An additional POCEx update with false
+                // can leave the call active on some firmware versions.
                 boolBoolCall(call, DESC_CALL, 44, false, false);
             }
         } catch (Throwable t) {
@@ -758,8 +760,8 @@ public final class HyteraPdc760Bridge {
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             app.sendBroadcast(intent);
             log("POC 顶屏广播: " + name + " status=" + status + " type=" + callType);
-            // HytCallManager 自己也会发 com.poc.key；延迟再发一次，确保系统
-            // AppWidget 最后收到的是 ARCH 当前频道，而不是旧频道。
+            // HytCallManager also sends com.poc.key. Repeat the update after a delay
+            // so the system widget displays the current ARCH channel.
             if (force) ui.postDelayed(() -> sendPocBroadcast(name, status, callType), 120L);
         } catch (Throwable t) {
             log("POC 顶屏广播失败: " + t);
@@ -1071,7 +1073,7 @@ public final class HyteraPdc760Bridge {
                 case 4: { // PTT down/up
                     data.enforceInterface(DESC_CALLBACK);
                     int rawPtt = data.readInt();
-                    // Match the verified ARCH Hytera PDC760 bridge: 1=pressed, 0=released.
+                    // The PDC760 reports 1 for a press and 0 for a release.
                     boolean down = rawPtt != 0;
                     log("POC PTT raw=" + rawPtt + " mappedDown=" + down);
                     reply.writeNoException();

@@ -16,7 +16,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 
 /**
- * ARCH-ICOM海能达 Chinese layer. The upstream application keeps its technical labels in
+ * Chinese localization for ARCH-ICOM on Hytera. The application keeps its technical labels in
  * English; this wrapper translates visible text without changing decoder code.
  */
 private val exactZh = mapOf(

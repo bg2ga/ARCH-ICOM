@@ -1,6 +1,6 @@
 package uk.hamdigital.icom;
 /**
- * 控制流的基本类。
+ * Base class for the radio control stream.
  *
  * @author BGY70Z
  * @date 2023-08-26
@@ -17,24 +17,24 @@ public class ControlUdp extends IcomUdpBase {
     private static final String TAG = "ControlUdp";
     public final String APP_NAME = "ARCH-ICOM海能达";
 
-    //与采样率有关，每20ms发送的样本数12000/50=240=F0，实际字节数是（16bit），还要乘以2，也就是480字节
+    // At 12 kHz, a 20 ms packet contains 240 (0xF0) samples, or 480 bytes of 16-bit PCM.
 
 
-    public Timer tokenTimer;//续订令牌的时钟
-    private Timer connectionProbeTimer;//服务器网关有时不会主动推进到传输参数阶段
+    public Timer tokenTimer; // Schedules token renewal.
+    private Timer connectionProbeTimer; // Some gateways wait for a request before reporting ports.
     private volatile long lastConnectionRequestMs = 0L;
 
     public String userName;
     public String password;
     public String rigName = "";
     public String audioName = "";
-    public byte[] rigMacAddress = new byte[6];//0xA8、0x90包中提供
+    public byte[] rigMacAddress = new byte[6]; // Provided in the 0xA8 and 0x90 packets.
     public String connectionMode = "";
     private byte[] transportReplyId;
     private final boolean gatewayMode;
 
-    public boolean gotAuthOK = false;//token认证通过了
-    public boolean isAuthenticated = false;//登录成功
+    public boolean gotAuthOK = false; // The radio accepted the token.
+    public boolean isAuthenticated = false; // Login succeeded.
     public boolean rigIsBusy = false;
     public int civRigPortOverride = 0;
     public int audioRigPortOverride = 0;
@@ -57,35 +57,33 @@ public class ControlUdp extends IcomUdpBase {
 
     @Override
     public void onDataReceived(DatagramPacket packet, byte[] data) {
-        // 父类默认处理一下数据包：
-        // 控制包0x10（CMD_I_AM_HERE、CMD_RETRANSMIT），
-        // ping包0x15
-        // 变长包：RETRANSMIT包，type=IComPacketTypes.CMD_RETRANSMIT
+        // The base class handles 0x10-byte control packets (CMD_I_AM_HERE and CMD_RETRANSMIT),
+        // 0x15-byte ping packets and variable-length retransmission requests.
         super.onDataReceived(packet, data);
         switch (data.length) {
-            case IComPacketTypes.CONTROL_SIZE://在父类中已经实现0x04,0x01指令
+            case IComPacketTypes.CONTROL_SIZE: // The base class handles commands 0x04 and 0x01.
                 if (IComPacketTypes.ControlPacket.getType(data) == IComPacketTypes.CMD_I_AM_HERE) {
                     rigIp = packet.getAddress().getHostAddress();
                 }
-                //如果电台回复I'm ready,就发起login
+                // Wait for the radio to signal readiness before logging in.
                 if (IComPacketTypes.ControlPacket.getType(data) == IComPacketTypes.CMD_I_AM_READY) {
-                    sendLoginPacket();//电台准备好了，申请登录 0x80包
-                    startIdleTimer();//打开发送空包时钟
+                    sendLoginPacket(); // Send the 0x80-byte login request.
+                    startIdleTimer(); // Start periodic keepalives.
                 }
                 break;
-            case IComPacketTypes.TOKEN_SIZE://处理令牌的续订之类的事情
+            case IComPacketTypes.TOKEN_SIZE: // Token confirmation and renewal.
                 onReceiveTokenPacket(data);
                 break;
-            case IComPacketTypes.STATUS_SIZE://0x50电台回复我它的参数：CivPort,AudioPort等
+            case IComPacketTypes.STATUS_SIZE: // The 0x50-byte reply includes the CI-V and audio ports.
                 onReceiveStatusPacket(data);
                 break;
-            case IComPacketTypes.LOGIN_RESPONSE_SIZE://0x60电台回复登录的请求
+            case IComPacketTypes.LOGIN_RESPONSE_SIZE: // The 0x60-byte login response.
                 onReceiveLoginResponse(data);
                 break;
-            case IComPacketTypes.CONNINFO_SIZE://电台会回复2次0x90包，区别在于busy字段
+            case IComPacketTypes.CONNINFO_SIZE: // The two 0x90-byte replies have different busy flags.
                 onReceiveConnInfoPacket(data);
                 break;
-            case IComPacketTypes.CAP_CAPABILITIES_SIZE://0xA8数据包,返回civ地址
+            case IComPacketTypes.CAP_CAPABILITIES_SIZE: // The 0xA8-byte packet includes the CI-V address.
                 if (data.length >= 82) transportReplyId = Arrays.copyOfRange(data, 66, 82);
                 byte[] audioCap = IComPacketTypes.CapCapabilitiesPacket.getRadioCapPacket(data, 0);
                 if (audioCap != null) {
@@ -99,36 +97,36 @@ public class ControlUdp extends IcomUdpBase {
 
 
     /**
-     * 处理电台发送过来的connInfo（0x90）数据包，电台发送0x90包有两次，第一次busy=0,第二次busy=1。
-     * 在0x90数据包中取macAddress，电台名称
-     * 这部分留给IcomControlUdp和XieGuControlUdp来处理
-     * @param data 0x90数据包
+     * The radio sends connection information twice, first with busy=0 and then with busy=1.
+     * IcomControlUdp and XieGuControlUdp extract the MAC address and radio name.
+     *
+     * @param data the 0x90-byte connection information packet
      */
     public void onReceiveConnInfoPacket(byte[] data) {
     }
 
 
     /**
-     * 处理电台回复登录数据包
+     * Handles the login response from the radio.
      *
-     * @param data 0x60数据包
+     * @param data the 0x60-byte login response
      */
     public void onReceiveLoginResponse(byte[] data) {
         if (IComPacketTypes.ControlPacket.getType(data) == 0x01) return;
         connectionMode = IComPacketTypes.LoginResponsePacket.getConnection(data);
         Log.d(TAG, "connection mode:" + connectionMode);
-        if (IComPacketTypes.LoginResponsePacket.authIsOK(data)) {//errorCode=0x00,认证成功
+        if (IComPacketTypes.LoginResponsePacket.authIsOK(data)) { // Error code 0x00 indicates success.
             Log.d(TAG, "onReceiveLoginResponse: Login succeed!");
             if (!isAuthenticated) {
                 rigToken = IComPacketTypes.LoginResponsePacket.getToken(data);
                 Log.d(TAG, "onReceiveLoginResponse: send token confirm 0x02");
-                sendTokenPacket(IComPacketTypes.TOKEN_TYPE_CONFIRM);//发送令牌确认包 0x40
-                startTokenTimer();//启动令牌续订时钟
+                sendTokenPacket(IComPacketTypes.TOKEN_TYPE_CONFIRM); // Confirm the token with a 0x40-byte packet.
+                startTokenTimer(); // Start periodic token renewal.
                 isAuthenticated = true;
                 scheduleConnectionProbe();
             }
         }
-        if (onStreamEvents != null) {//触发认证事件
+        if (onStreamEvents != null) { // Report the authentication result.
             onStreamEvents.OnLoginResponse(
                     IComPacketTypes.LoginResponsePacket.authIsOK(data),
                     IComPacketTypes.LoginResponsePacket.errorNum(data));
@@ -136,40 +134,40 @@ public class ControlUdp extends IcomUdpBase {
     }
 
     /**
-     * 处理电台回复我的参数。0x50数据包
+     * Handles the transport parameters returned by the radio.
      *
-     * @param data 0x50数据包
+     * @param data the 0x50-byte status packet
      */
     public void onReceiveStatusPacket(byte[] data) {
-        //if (this.authDone) return;//6100会频繁激活0x50包
+        // The X6100 may send repeated 0x50-byte status packets.
         stopTimer(connectionProbeTimer);
         connectionProbeTimer = null;
         lastConnectionRequestMs = 0L;
         if (IComPacketTypes.ControlPacket.getType(data) == 0x01) return;
         if (IComPacketTypes.StatusPacket.getAuthOK(data)
-                && IComPacketTypes.StatusPacket.getIsConnected(data)) {//令牌认证成功，且处于连接状态
+                && IComPacketTypes.StatusPacket.getIsConnected(data)) { // Require an authenticated connection.
             audioUdp.rigPort = audioRigPortOverride > 0 ? audioRigPortOverride : IComPacketTypes.StatusPacket.getRigAudioPort(data);
             audioUdp.rigIp = rigIp;
             civUdp.rigPort = civRigPortOverride > 0 ? civRigPortOverride : IComPacketTypes.StatusPacket.getRigCivPort(data);
             civUdp.rigIp = rigIp;
             Log.e(TAG, String.format("onReceiveStatusPacket: Status packet 0x50: civRigPort:%d,audioRigPort:%d"
                     , civUdp.rigPort, audioUdp.rigPort));
-            //todo 6100与icom有差异
+            // The X6100 and Icom radios report transport parameters differently.
             if (civUdp.rigPort <= 0 || audioUdp.rigPort <= 0) {
                 if (onStreamEvents != null) onStreamEvents.OnTransportRejected("电台未返回有效的串口/音频端口");
                 return;
             }
-            civUdp.startAreYouThereTimer();//civ端口启动连接电台
-            audioUdp.startAreYouThereTimer();//audio端口启动连接电台
+            civUdp.startAreYouThereTimer(); // Start the CI-V handshake.
+            audioUdp.startAreYouThereTimer(); // Start the audio handshake.
         } else {
             if (onStreamEvents != null) onStreamEvents.OnTransportRejected("电台拒绝传输会话（0x50）");
         }
     }
 
     /**
-     * 处理令牌数据包
+     * Handles token confirmation and renewal.
      *
-     * @param data 0x40数据包
+     * @param data the 0x40-byte token packet
      */
     public void onReceiveTokenPacket(byte[] data) {
         byte requestType = IComPacketTypes.TokenPacket.getRequestType(data);
@@ -179,13 +177,13 @@ public class ControlUdp extends IcomUdpBase {
         if ((requestType == IComPacketTypes.TOKEN_TYPE_RENEWAL || requestType == IComPacketTypes.TOKEN_TYPE_CONFIRM)
                 && requestReply == 0x02
                 && IComPacketTypes.ControlPacket.getType(data) != IComPacketTypes.CMD_RETRANSMIT) {
-            if (response == 0x0000) {//说明续订成功了
+            if (response == 0x0000) { // The radio accepted the token.
                 gotAuthOK = true;
             } else if (IComPacketTypes.TokenPacket.shouldOpenTransport(data)) {
                 remoteId = IComPacketTypes.ControlPacket.getSentId(data);
                 localToken = IComPacketTypes.TokenPacket.getTokRequest(data);
                 rigToken = IComPacketTypes.TokenPacket.getToken(data);
-                requestTransportConnection();//申请连接。wfserver会在收到此请求后返回0x50。
+                requestTransportConnection(); // wfserver responds with a 0x50-byte status packet.
             } else {
                 Log.e(TAG, "Token renewal failed,unknow response");
             }
@@ -216,25 +214,25 @@ public class ControlUdp extends IcomUdpBase {
     }
 
     /**
-     * 发送civ指令
+     * Sends a CI-V command to the radio.
      *
-     * @param data 指令
+     * @param data the command bytes
      */
     public void sendCivData(byte[] data) {
         civUdp.sendCivData(data);
     }
 
     /**
-     * 发送音频数据到电台
+     * Sends audio to the radio.
      *
-     * @param data 数据
+     * @param data the audio samples
      */
     public void sendWaveData(float[] data) {
         audioUdp.sendTxAudioData(data);
     }
 
     /**
-     * 发送0x90数据包，向电台请求连接
+     * Sends a 0x90-byte connection request to the radio.
      */
     public void sendConnectionRequest() {
         byte[] packet = IComPacketTypes.ConnInfoPacket.connectRequestPacket((short) 0
@@ -254,7 +252,7 @@ public class ControlUdp extends IcomUdpBase {
     }
 
     /**
-     * 发送登录数据包0x80包
+     * Sends the 0x80-byte login packet.
      */
     public void sendLoginPacket() {
         sendTrackedPacket(IComPacketTypes.LoginPacket.loginPacketData((short) 0
@@ -269,7 +267,7 @@ public class ControlUdp extends IcomUdpBase {
     }
 
     /**
-     * 启动令牌续订时钟
+     * Starts the token renewal timer.
      */
     public void startTokenTimer() {
         stopTimer(tokenTimer);
@@ -289,9 +287,9 @@ public class ControlUdp extends IcomUdpBase {
         stopTimer(connectionProbeTimer);
         connectionProbeTimer = null;
         lastConnectionRequestMs = 0L;
-        // HF Digital Modes: close the CI-V and audio streams first (each sends its close / disconnect before its socket
-        // closes), then give the token back and disconnect the control stream - the order wfview uses. FT8CN closed the
-        // control socket first and sent the CI-V close after its socket was shut, so the radio heard none of it.
+        // HF Digital Modes follows the wfview shutdown order. Close the CI-V and audio streams
+        // before releasing the token and disconnecting the control stream. In FT8CN the socket
+        // closed before the CI-V close packet could reach the radio.
         civUdp.close();
         audioUdp.stopTXAudio();
         audioUdp.close();

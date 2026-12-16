@@ -144,15 +144,19 @@ class ArchOverlayService : Service() {
         }
         if (!canDraw(this)) { stopSelf(); return }
         val wm = windowManager ?: return
+        var overlaySession = 0L
         val view = ArchPttOverlayView(
             this,
             wm,
             onPttStart = {
-                val ok = VoiceTx.start(this, settings)
+                val ok = VoiceTx.start(this, settings) { overlaySession = it }
                 if (!ok) toast(VoiceTx.lastError.value.ifBlank { "PTT 无法启动" })
                 ok
             },
-            onPttStop = { VoiceTx.stop() },
+            onPttStop = {
+                VoiceTx.stopOwned(overlaySession)
+                overlaySession = 0L
+            },
             onToggleLock = {
                 VoiceTx.stop()
                 PttLock.toggle()
@@ -189,7 +193,6 @@ class ArchOverlayService : Service() {
     private fun hideOverlay() {
         val view = overlay ?: return
         view.cancelPendingStart()
-        VoiceTx.stop()
         runCatching { windowManager?.removeView(view) }
         overlay = null
     }

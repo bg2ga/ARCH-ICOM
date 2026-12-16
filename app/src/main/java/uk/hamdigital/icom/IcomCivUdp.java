@@ -1,6 +1,6 @@
 package uk.hamdigital.icom;
 /**
- * 处理ICom的CIV流。
+ * Handles the Icom CI-V stream over UDP.
  * @author BGY70Z
  * @date 2023-03-20
  */
@@ -40,9 +40,9 @@ public class IcomCivUdp extends IcomUdpBase{
         if (data.length == IComPacketTypes.CONTROL_SIZE) {
             if (IComPacketTypes.ControlPacket.getType(data) == IComPacketTypes.CMD_I_AM_READY) {
                 Log.d(TAG, "onDataReceived: civ I am ready!!");
-                sendOpenClose(true);//打开连接
-                startIdleTimer();//打开发送空包时钟
-                startCivDataTimer();//启动civ看门狗
+                sendOpenClose(true); // Open the CI-V stream.
+                startIdleTimer(); // Start periodic keepalives.
+                startCivDataTimer(); // Monitor the CI-V stream for stalls.
 
                 if (onStreamEvents != null) onStreamEvents.OnTransportReady();
 
@@ -70,10 +70,10 @@ public class IcomCivUdp extends IcomUdpBase{
     public synchronized void sendOpenClose(boolean open){
         if (open) {
             sendTrackedPacket(IComPacketTypes.OpenClosePacket.toBytes((short) 0
-                    , localId, remoteId, civSeq,(byte) 0x04));//打开连接
+                    , localId, remoteId, civSeq,(byte) 0x04)); // Open the stream.
         }else {
             sendTrackedPacket(IComPacketTypes.OpenClosePacket.toBytes((short) 0
-                    , localId, remoteId, civSeq,(byte) 0x00));//关闭连接
+                    , localId, remoteId, civSeq,(byte) 0x00)); // Close the stream.
         }
         civSeq++;
     }
@@ -107,7 +107,7 @@ public class IcomCivUdp extends IcomUdpBase{
 
     @Override
     public void close() {
-        sendOpenClose(false);                        // HF Digital Modes: tell the radio the CI-V stream is closing first (FT8CN sent it after closing the socket, so it was lost)
+        sendOpenClose(false); // HF Digital Modes closes CI-V before socket shutdown to avoid the packet loss seen in FT8CN.
         super.close();
         stopTimer(openCivDataTimer);
         stopTimer(idleTimer);

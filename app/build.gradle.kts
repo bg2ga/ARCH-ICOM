@@ -1,12 +1,12 @@
 import java.util.Properties                          // keystore.properties reader
 
-// ARCH ICOM高级版 multi-model direct-control app: Kotlin + Jetpack Compose.
+// ARCH-ICOM for Hytera uses Kotlin and Jetpack Compose.
 plugins {
     alias(libs.plugins.android.application)          // Android app
     alias(libs.plugins.kotlin.compose)               // Compose compiler
 }
 
-// ARCH ICOM高级版 release signing comes from the private build-server environment.
+// The build server supplies release signing credentials through the environment.
 val signing = Properties().apply {
     val store = System.getenv("IC705_KEYSTORE")
     if (!store.isNullOrBlank()) {
@@ -22,9 +22,26 @@ if (buildingRelease && signing.getProperty("storeFile") == null) {
     throw GradleException("ARCH ICOM高级版 release signing is required: set IC705_KEYSTORE, IC705_KEYSTORE_PASSWORD, IC705_KEY_ALIAS and IC705_KEY_PASSWORD")
 }
 
+// Every variant packages the userspace Tailscale node and its license notices.
+val tailnetSource = layout.projectDirectory.dir("src/main/go/tailnet")
+val tailnetOutput = layout.buildDirectory.dir("generated/tailnet")
+val buildTailnet = tasks.register<Exec>("buildTailnet") {
+    inputs.dir(tailnetSource)
+    outputs.dir(tailnetOutput)
+    val python = if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3"
+    commandLine(providers.environmentVariable("PYTHON").getOrElse(python),
+        tailnetSource.file("build.py").asFile, tailnetOutput.get().asFile)
+}
+tasks.named("preBuild").configure { dependsOn(buildTailnet) }
+
 android {
     namespace = "uk.hamdigital"                      // Kotlin package / R class
     compileSdk = 37                                  // Android 17 APIs (the current Compose libraries need them)
+
+    sourceSets.getByName("main") {
+        jniLibs.directories.add(tailnetOutput.get().dir("jniLibs").asFile.absolutePath)
+        assets.directories.add(tailnetOutput.get().dir("assets").asFile.absolutePath)
+    }
 
     defaultConfig {
         applicationId = "cn.arch.icom.hytera"              // retained so ARCH-705 2.5.0 users can upgrade in place

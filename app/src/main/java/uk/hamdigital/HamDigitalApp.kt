@@ -17,7 +17,10 @@ class HamDigitalApp : Application() {
 
     override fun onCreate() {
         super.onCreate()                              // Android's part
+        if (android.os.Build.VERSION.SDK_INT >= 28 &&
+            Application.getProcessName().endsWith(":pdc690_nb")) return
         settings = SettingsStore(this)
+        ExternalPtt.installFeedback(this)
         uk.hamdigital.core.TxSafety.configure(this) {
             ExternalPtt.stop("通话或通信音频模式，已停止发射")
             uk.hamdigital.audio.VoiceTx.stop()
@@ -27,6 +30,7 @@ class HamDigitalApp : Application() {
         }
         appScope.launch {
             settings.flow.collect {
+                uk.hamdigital.rig.Ic705.setScopeEnabled(it.scopeEnabled)
                 ExternalPtt.configure(this@HamDigitalApp, it)
                 // MainViewModel may not exist while the PDC760 Activity is in
                 // the background; keep the hardware PTT safety/audio values current.
@@ -35,10 +39,15 @@ class HamDigitalApp : Application() {
             }
         }
         uk.hamdigital.core.Logbook.init(this)         // the log (log.adi), read once
-        uk.hamdigital.hytera.HyteraPdc760Integration.install(this)
+        val p60 = ExternalPttBroadcasts.isP60() // RadioService owns P60 keys and audio.
+        val pdc690 = ExternalPttBroadcasts.isPdc690()
+        if (pdc690) {
+            uk.hamdigital.audio.AudioOut.configurePdc690(getSystemService(AudioManager::class.java))
+            appScope.launch { uk.hamdigital.hytera.Pdc690Dream.followRadio(this@HamDigitalApp) }
+        } else if (!p60) uk.hamdigital.hytera.HyteraPdc760Integration.install(this)
         // Keep the PDC760 top screen tied to the radio state even if MainActivity
         // is destroyed/recreated in the background. Do not redraw on every S-meter update.
-        appScope.launch {
+        if (!pdc690 && !p60) appScope.launch {
             var lastHz = -1L
             var lastMode = ""
             var lastReceive = false

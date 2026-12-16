@@ -39,7 +39,12 @@ for required in ("getSentFromPackage()", "handleBroadcast(context, intent, sende
         raise SystemExit(f"sender authentication missing: {required}")
 
 external_ptt = (root / "app/src/main/java/uk/hamdigital/ExternalPtt.kt").read_text(encoding="utf-8")
-for required in ("!foreground", "senderPackage != approved", "approved.isBlank()", "BROADCAST_RELEASE_TIMEOUT_MS = 15_000L", "ownedSource == Source.KEY", "start(configured, Source.BROADCAST)"):
+for required in (
+    "!foreground", "senderPackage != approved", "approved.isBlank()",
+    "RELEASE_TIMEOUT_MS = 15_000L", "mainHandler.postDelayed(timeout, RELEASE_TIMEOUT_MS)",
+    "ownedSource == Source.KEY", "start(configured, Source.BROADCAST)) armReleaseTimeout()",
+    "releaseTimeout === this && ownedSession == token", "IcomNet.forceUnkeyIfOwned(token)",
+):
     if required not in external_ptt:
         raise SystemExit(f"external PTT authentication/timeout check missing: {required}")
 

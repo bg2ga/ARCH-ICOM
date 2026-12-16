@@ -33,10 +33,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             while (true) {
-                val authenticated = uk.hamdigital.rig.IcomNet.loginState.value
-                if (screen.value == Screen.Connect && authenticated) {
+                val connected = uk.hamdigital.rig.IcomNet.loginState.value ||
+                    uk.hamdigital.rig.Ic705.usbMemoriesConnected()
+                if (screen.value == Screen.Connect && connected) {
                     screen.value = Screen.Control
-                } else if (screen.value == Screen.Control && !authenticated &&
+                } else if (screen.value == Screen.Control && !connected &&
                     !uk.hamdigital.rig.IcomNet.hasActiveTarget()) {
                     screen.value = Screen.Connect
                 }

@@ -11,8 +11,25 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import uk.hamdigital.ExternalPttBroadcasts
 
 private val Context.store by preferencesDataStore("settings")
+
+internal object InlinePttVisibility {
+    private val legacy = booleanPreferencesKey("show_inline_ptt")
+    private val choice = booleanPreferencesKey("show_inline_ptt_choice")
+
+    // Legacy settings persisted the default true on every save. Only false
+    // represents an explicit choice until the dedicated preference is present.
+    fun read(prefs: Preferences, builtIn: Boolean = ExternalPttBroadcasts.hasBuiltInPtt()): Boolean =
+        prefs[choice] ?: (!builtIn && prefs[legacy] != false)
+
+    fun write(prefs: MutablePreferences, visible: Boolean, builtIn: Boolean = ExternalPttBroadcasts.hasBuiltInPtt()) {
+        if (visible == read(prefs, builtIn)) return
+        prefs[choice] = visible
+        prefs[legacy] = visible
+    }
+}
 
 enum class AudioChoice(val label: String) {
     AUTO("自动：电台 USB 优先"),
@@ -21,6 +38,16 @@ enum class AudioChoice(val label: String) {
     WIFI("电台网络直连"),
 }
 
+enum class KnobAutoTs(val label: String) {
+    OFF("关"), LOW("低"), HIGH("高");
+
+    companion object {
+        fun stored(value: String?) = entries.firstOrNull { it.name == value } ?: HIGH
+    }
+}
+
+internal fun defaultVoiceBoostDb(pdc690: Boolean = ExternalPttBroadcasts.isPdc690()) = if (pdc690) 12 else 0
+
 data class Settings(
     val callsign: String = "",
     val locator: String = "",
@@ -28,6 +55,7 @@ data class Settings(
     val rigModel: String = RigModels.AUTO,
     val civAddr: Int = 0xA4,
     val txLevel: Int = 30,
+    val voiceBoostDb: Int = defaultVoiceBoostDb(),
     val txOk: Boolean = false,
     val wifiIp: String = "",
     val wifiPort: Int = 50001,
@@ -41,10 +69,13 @@ data class Settings(
     val wsprUpload: Boolean = false,
     val wsprDbm: Int = 37,
     val scopeRefreshFps: Int = 30,
+    val scopeEnabled: Boolean = true,
+    val showInlinePtt: Boolean = !ExternalPttBroadcasts.hasBuiltInPtt(),
     val savedChannels: String = "",
     val floatingPtt: Boolean = false,
     val bandMemory: String = "",
     val frequencyStepHz: Int = 1000,
+    val knobAutoTs: KnobAutoTs = KnobAutoTs.HIGH,
     val backgroundKeepAlive: Boolean = true,
     val backgroundAudio: Boolean = true,
     val externalPttEnabled: Boolean = true,
@@ -66,6 +97,7 @@ class SettingsStore(private val ctx: Context) {
     private val kModel = stringPreferencesKey("rig_model")
     private val kCiv = intPreferencesKey("civ_address")
     private val kTxLevel = intPreferencesKey("tx_level")
+    private val kVoiceBoost = intPreferencesKey("network_voice_boost_db")
     private val kTxOk = booleanPreferencesKey("tx_ok")
     private val kWIp = stringPreferencesKey("wifi_ip")
     private val kWPort = intPreferencesKey("wifi_port")
@@ -79,10 +111,12 @@ class SettingsStore(private val ctx: Context) {
     private val kWsprUp = booleanPreferencesKey("wspr_upload")
     private val kWsprDbm = intPreferencesKey("wspr_dbm")
     private val kScopeFps = intPreferencesKey("scope_refresh_fps")
+    private val kScopeEnabled = booleanPreferencesKey("scope_enabled")
     private val kChannels = stringPreferencesKey("saved_channels")
     private val kFloatingPtt = booleanPreferencesKey("floating_ptt")
     private val kBandMemory = stringPreferencesKey("band_memory")
     private val kFrequencyStep = intPreferencesKey("frequency_step_hz")
+    private val kKnobAutoTs = stringPreferencesKey("knob_auto_ts")
     private val kBackgroundKeepAlive = booleanPreferencesKey("background_keep_alive")
     private val kBackgroundAudio = booleanPreferencesKey("background_audio")
     private val kExternalPttEnabled = booleanPreferencesKey("external_ptt_enabled")
@@ -105,6 +139,7 @@ class SettingsStore(private val ctx: Context) {
         rigModel = this[kModel] ?: RigModels.AUTO,
         civAddr = this[kCiv] ?: 0xA4,
         txLevel = this[kTxLevel] ?: 30,
+        voiceBoostDb = this[kVoiceBoost]?.coerceIn(0, 18) ?: defaultVoiceBoostDb(),
         txOk = this[kTxOk] ?: false,
         wifiIp = this[kWIp] ?: "",
         wifiPort = this[kWPort] ?: 50001,
@@ -118,10 +153,13 @@ class SettingsStore(private val ctx: Context) {
         wsprUpload = this[kWsprUp] ?: false,
         wsprDbm = this[kWsprDbm] ?: 37,
         scopeRefreshFps = (this[kScopeFps] ?: 30).coerceIn(5, 30),
+        scopeEnabled = this[kScopeEnabled] ?: true,
+        showInlinePtt = InlinePttVisibility.read(this),
         savedChannels = this[kChannels] ?: "",
         floatingPtt = this[kFloatingPtt] ?: false,
         bandMemory = this[kBandMemory] ?: "",
         frequencyStepHz = (this[kFrequencyStep] ?: 1000).coerceIn(1, 25_000),
+        knobAutoTs = KnobAutoTs.stored(this[kKnobAutoTs]),
         backgroundKeepAlive = this[kBackgroundKeepAlive] ?: true,
         backgroundAudio = this[kBackgroundAudio] ?: true,
         externalPttEnabled = this[kExternalPttEnabled] ?: true,
@@ -145,6 +183,7 @@ class SettingsStore(private val ctx: Context) {
         this[kModel] = s.rigModel
         this[kCiv] = s.civAddr
         this[kTxLevel] = s.txLevel
+        this[kVoiceBoost] = s.voiceBoostDb.coerceIn(0, 18)
         this[kTxOk] = s.txOk
         this[kWIp] = s.wifiIp.trim()
         this[kWPort] = s.wifiPort
@@ -158,10 +197,13 @@ class SettingsStore(private val ctx: Context) {
         this[kWsprUp] = s.wsprUpload
         this[kWsprDbm] = s.wsprDbm
         this[kScopeFps] = s.scopeRefreshFps.coerceIn(5, 30)
+        this[kScopeEnabled] = s.scopeEnabled
+        InlinePttVisibility.write(this, s.showInlinePtt)
         this[kChannels] = s.savedChannels
         this[kFloatingPtt] = s.floatingPtt
         this[kBandMemory] = s.bandMemory
         this[kFrequencyStep] = s.frequencyStepHz.coerceIn(1, 25_000)
+        this[kKnobAutoTs] = s.knobAutoTs.name
         this[kBackgroundKeepAlive] = s.backgroundKeepAlive
         this[kBackgroundAudio] = s.backgroundAudio
         this[kExternalPttEnabled] = s.externalPttEnabled

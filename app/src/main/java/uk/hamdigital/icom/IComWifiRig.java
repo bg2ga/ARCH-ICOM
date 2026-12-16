@@ -1,6 +1,6 @@
 package uk.hamdigital.icom;
 /**
- * WIFI模式下iCom电台操作。
+ * Controls an Icom radio over Wi-Fi.
  * @author BGY70Z
  * @date 2023-03-20
  */
@@ -36,24 +36,33 @@ public class IComWifiRig extends WifiRig{
 
     private final Network preferredNetwork;
     private final boolean gatewayMode;
+    private final IcomDatagram.Factory datagramFactory;
 
     public IComWifiRig(String ip, int port, String userName, String password,
                        int civRigPortOverride, int audioRigPortOverride, Network preferredNetwork, boolean gatewayMode) {
+        this(ip, port, userName, password, civRigPortOverride, audioRigPortOverride, preferredNetwork, gatewayMode, null);
+    }
+
+    public IComWifiRig(String ip, int port, String userName, String password,
+                       int civRigPortOverride, int audioRigPortOverride, Network preferredNetwork, boolean gatewayMode,
+                       IcomDatagram.Factory datagramFactory) {
         super(ip,port,userName,password);
         this.civRigPortOverride = civRigPortOverride;
         this.audioRigPortOverride = audioRigPortOverride;
         this.preferredNetwork = preferredNetwork;
         this.gatewayMode = gatewayMode;
+        this.datagramFactory = datagramFactory;
     }
 
     @Override
     public void start(){
         if (closed) return;
         opened=true;
-        controlUdp=new IcomControlUdp(userName,password,ip,port,civRigPortOverride,audioRigPortOverride,preferredNetwork,gatewayMode);
+        controlUdp=new IcomControlUdp(userName,password,ip,port,civRigPortOverride,audioRigPortOverride,
+                preferredNetwork,gatewayMode,datagramFactory);
         if (!opened) { controlUdp.closeAll(); return; }
 
-        //设置事件，这里可以处理电台状态，和接收电台送来的音频数据
+        // Forward radio status and incoming CI-V and audio data to the session.
         controlUdp.setOnStreamEvents(new IcomUdpBase.OnStreamEvents() {
             @Override
             public void OnReceivedIAmHere(byte[] data) {
@@ -117,7 +126,8 @@ public class IComWifiRig extends WifiRig{
         if (!controlUdp.openStream()
                 || !controlUdp.civUdp.streamOpened()
                 || !controlUdp.audioUdp.streamOpened()) {
-            if (onStatus != null) onStatus.onStatus("网络绑定失败，正在切换线路", false);
+            if (onStatus != null) onStatus.onStatus(datagramFactory == null
+                    ? "网络绑定失败，正在切换线路" : "内置网络的 UDP 通道未就绪，请检查连接状态", false);
             close();
             return;
         }
@@ -138,7 +148,7 @@ public class IComWifiRig extends WifiRig{
     }
 
     @Override
-    public void sendWaveData(float[] data){//发送音频数据到电台
+    public void sendWaveData(float[] data){ // Send PCM samples to the radio.
         controlUdp.sendWaveData(data);
     }
 
@@ -156,7 +166,7 @@ public class IComWifiRig extends WifiRig{
     }
 
     /**
-     * 关闭各种连接，以及音频
+     * Stops outgoing audio and repeats the PTT release request before closing the session.
      */
     public void forceUnkey() {
         try {

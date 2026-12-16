@@ -1,6 +1,6 @@
 // The IC-705 over its USB lead (or, with IcomNet, over WiFi): CI-V control on the radio's first USB serial port (the second carries GPS data), using
 // usb-serial-for-android (MIT) for the CDC-ACM serial link. Reads the frequency and mode (asked every second, and from
-// the radio's own transceive broadcasts), tunes it, sets the mode (with DATA for the digital modes), and - from stage 7 -
+// the radio's own transceive broadcasts), tunes it, sets the mode (with DATA for the digital modes), and
 // keys the transmitter. CI-V frames: FE FE <to> <from> <command> [sub] [data] FD; the IC-705's address is A4 by default
 // (MENU > SET > Connectors > CI-V > CI-V Address), the app's E0.
 package uk.hamdigital.rig
@@ -13,6 +13,7 @@ import android.content.IntentFilter
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
+import android.os.SystemClock
 import com.hoho.android.usbserial.driver.CdcAcmSerialDriver
 import androidx.core.content.ContextCompat
 import com.hoho.android.usbserial.driver.UsbSerialPort
@@ -71,6 +72,9 @@ data class RigState(
     val vdMeter: Int = -1,                            // supply voltage meter, 0..255
     val idMeter: Int = -1,                            // supply current meter, 0..255
     val wlanAfSql: Int = -1,                          // WLAN AF SQL routing: 0 off, 1 on
+    val wlanOutput: Int = -1,                         // 0 AF, 1 IF
+    val carrierSql: Int = -1,
+    val toneSql: Int = -1,
     val agc: Int = -1,                                // AGC 1 fast, 2 medium, 3 slow
     val att: Int = -1,                                // attenuator 0 or 20 dB
     val preamp: Int = -1,                             // preamp 0 off, 1/2 on
@@ -125,6 +129,23 @@ object Ic705 {
 
     private val _state = MutableStateFlow(RigState()) // the radio, for the screens
     val state: StateFlow<RigState> = _state
+    internal val radioMemories = RadioMemorySync()
+    private val squelch = Ic705Squelch()
+    @Volatile internal var wlan705 = false
+        private set
+
+    internal fun muteNetworkPlayback(): Boolean {
+        // An audio packet can arrive before network login and the first CI-V reply.
+        if (!net) return model.value == RigModels.IC705
+        if (!wlan705) return false
+        val rig = state.value
+        return squelch.muted(SystemClock.elapsedRealtime(), rig.toneMode, rig.wlanOutput)
+    }
+    internal val localChannels = LocalChannelDial { ch ->
+        val rig = state.value
+        rig.link == RigState.Link.CONNECTED && !rig.tx && !rig.txRequested && !rig.vfoSwitching &&
+            IcomNet.radioStateReady() && applyChannel(ch)
+    }
     private val _cwSending = MutableStateFlow(false)
     val cwSending: StateFlow<Boolean> = _cwSending
 
@@ -173,6 +194,9 @@ object Ic705 {
     @Volatile private var pendingFrequency: PendingFrequency? = null
     @Volatile private var pendingDuplex: PendingDuplex? = null
     private val netCivBuffer = ByteArrayOutputStream()
+    internal val scopeStream = IcomScopeStream({ model.value.receivers > 1 }) { body ->
+        if (net) IcomNet.civ(frame(*body)) else sendUsb(*body)
+    }
 
     /** Mode names by CI-V mode number (command 04 / 01). */
     private val MODES = mapOf(0x00 to "LSB", 0x01 to "USB", 0x02 to "AM", 0x03 to "CW", 0x04 to "RTTY", 0x05 to "FM", 0x06 to "WFM", 0x07 to "CW-R", 0x08 to "RTTY-R", 0x17 to "DV", 0x22 to "DD")
@@ -224,14 +248,28 @@ object Ic705 {
             p.open(conn); p.setParameters(115200, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE) // (the speed is nominal over USB)
             p.dtr = true; p.rts = false                // RTS low: the IC-705 can key on RTS (USB SEND), so never raise it
             port = p; running = true
+            scopeStream.session(true)
             set { RigState(link = RigState.Link.CONNECTED, message = "IC-705 connected (CI-V)") }
             reader = Thread({ readLoop(p) }, "civ").apply { isDaemon = true; start() } // replies + polling
+            if (!net && civAddress == model.value.civAddress && (model.value == RigModels.IC9700 ||
+                    (model.value == RigModels.IC705 && dev.productId == PRODUCT_IC705))) {
+                val serial = runCatching { dev.serialNumber }.getOrNull()?.takeIf { it.isNotBlank() } ?: dev.deviceName
+                val source = memorySource(null, "usb:${dev.vendorId}:${dev.productId}:$serial")
+                openMemories(app, source) { bytes ->
+                    synchronized(lock) {
+                        if (running && !net && port === p) p.write(bytes, 500)
+                    }
+                }
+            }
         } catch (e: Exception) { set { it.copy(link = RigState.Link.NONE, message = "IC-705 CI-V would not open: ${e.message}") } }
     }
 
     fun disconnect(why: String = "Disconnected") {
+        if (!net) radioMemories.close()
+        localChannels.clear()
         stopAtuForSafety()
         if (port != null) {
+            if (!net) scopeStream.session(false)
             repeat(2) { sendUsb(0x1C, 0x00, 0x00) }
             try { Thread.sleep(60) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
         }
@@ -263,11 +301,13 @@ object Ic705 {
             val now = System.currentTimeMillis()
             if (now - lastPoll > 1000) {
                 lastPoll = now
-                send(0x07); send(0x03); send(0x04); send(0x1A, 0x06); send(0x1C, 0x00)
+                askOperatingState()
                 if (model.value.hasAtu) send(0x1C, 0x01)
                 queryDualVfo()
                 if (model.value.receivers > 1) send(0x16, 0x59)
                 if (model.value.hasSatelliteMode) send(0x16, 0x5A)
+                if (model.value == RigModels.IC9700 && !IcomNet.radioStateReady()) askLevels()
+                if (model.value == RigModels.IC705) askLevels()
             }
             if (now - lastMeterPoll >= 100) {
                 lastMeterPoll = now
@@ -286,14 +326,27 @@ object Ic705 {
                 val b = buf[i].toInt() and 0xFF
                 if (b == 0xFE && frame.size() >= 2 && frame.toByteArray().all { (it.toInt() and 0xFF) == 0xFE }) continue // (extra preamble bytes)
                 frame.write(b)
-                if (b == 0xFD) { handle(frame.toByteArray()); frame.reset() } // end of frame
-                if (frame.size() > 64) frame.reset()   // rubbish: start again
+                if (b == 0xFD) {
+                    if (running && port === p && !net) handle(frame.toByteArray())
+                    frame.reset()
+                }
+                if (frame.size() > 128) frame.reset() // Covers both two-block memory replies and USB scope fragments.
             }
         }
     }
 
     /** One frame from the radio: FE FE to from cmd [data] FD. */
     private fun handle(f: ByteArray) {
+        if (f.size >= 6 && f[4] == 0x27.toByte()) {
+            if (!scopeStream.active) return
+            if (f[5] == 0.toByte()) {
+                if (!net && f.size > 8 && f[0] == 0xFE.toByte() && f[1] == 0xFE.toByte() &&
+                    (f[2] == CTRL.toByte() || f[2] == 0.toByte()) && f[3] == civAddress.toByte()) {
+                    scopeStream.accept(f, 7, f.lastIndex)
+                }
+                return
+            }
+        }
         val u = f.map { it.toInt() and 0xFF }          // unsigned
         if (u.size < 6 || u[0] != 0xFE || u[1] != 0xFE) return // not a frame
         if (u[3] == CTRL) return                       // our own command echoed back (CI-V USB Echo Back on)
@@ -355,6 +408,11 @@ object Ic705 {
                 }
             }
             0x15 -> if (d.size >= 2) when (d[0]) {
+                0x01, 0x05 -> if (wlan705 && u[2] == CTRL && u[3] == civAddress &&
+                    d.size == 2 && d[1] in 0..1) {
+                    squelch.update(d[0], d[1] == 1, SystemClock.elapsedRealtime())
+                    if (d[0] == 1) set { it.copy(carrierSql = d[1]) } else set { it.copy(toneSql = d[1]) }
+                }
                 0x02 -> set { it.copy(sMeter = bcd2Msb(d, 1)) }
                 0x11 -> set { it.copy(powerMeter = bcd2Msb(d, 1)) }
                 0x12 -> set { it.copy(swrMeter = bcd2Msb(d, 1)) }
@@ -364,7 +422,7 @@ object Ic705 {
                 0x16 -> { val raw = bcd2Msb(d, 1); android.util.Log.d("Ic705Meter", "Id bytes=${d.drop(1)} raw=$raw"); set { it.copy(idMeter = raw) } }
             }
             0x0C -> if (d.size >= 3) {
-                val hz = Ic705Codec.normalizedOffsetHz(Ic705Codec.offsetValue(d))
+                val hz = Ic705Codec.normalizedOffsetHz(Ic705Codec.offsetValue(d), model.value, tuningBaseHz(state.value))
                 val pending = pendingDuplex
                 if (pending == null || System.currentTimeMillis() > pending.deadline || pending.offsetHz == hz) {
                     set { it.copy(offsetHz = hz) }
@@ -383,6 +441,7 @@ object Ic705 {
                 0x02 -> if (d.size >= 3) set { it.copy(dtcsCode = toneTenths(d)) }
             }
             0x1A -> if (d.size >= 2) when (d[0]) {
+                0x00 -> if (u[2] == CTRL && u[3] == civAddress) radioMemories.accept(d)
                 0x03 -> {
                     set { it.copy(filterIndex = d[1], filterWidth = filterWidthFor(it.mode, d[1])) }
                     pendingFilter?.let { pending -> if (pending.expected == d[1]) pendingFilter = null }
@@ -394,7 +453,14 @@ object Ic705 {
                         else it.copy(data = dataOn, dataB = dataOn)
                     }
                 }
-                0x05 -> if (d.size >= 4 && d[1] == 0x01 && d[2] == 0x15) set { it.copy(wlanAfSql = d[3]) }
+                0x05 -> if (net && u[2] == CTRL && u[3] == civAddress && d[1] == 0x01) {
+                    IcomNet.acceptVoiceInput(d)
+                    // On the IC-9700 these same addresses select LAN level and DATA OFF MOD.
+                    if (wlan705 && d.size == 4 && d[3] in 0..1) when (d[2]) {
+                        0x14 -> set { it.copy(wlanOutput = d[3]) }
+                        0x15 -> set { it.copy(wlanAfSql = d[3]) }
+                    }
+                }
             }
             0x26 -> if (d.size >= 4) {
                 val target = vfoQueries.consumeTarget(0x26, d[0], System.currentTimeMillis(), vfoEpoch.get())
@@ -493,7 +559,7 @@ object Ic705 {
     }
     private fun toneBcd(tenths: Int, txInvert: Boolean, rxInvert: Boolean): IntArray {
         val v = tenths.coerceIn(0, 9999)
-        val inv = (if (rxInvert) 0x10 else 0) or (if (txInvert) 0x01 else 0)
+        val inv = Ic705Codec.dtcsPolarity(txInvert, rxInvert)
         return intArrayOf(inv, ((v / 100) % 10) or (((v / 1000) % 10) shl 4), (v % 10) or (((v / 10) % 10) shl 4))
     }
 
@@ -504,8 +570,33 @@ object Ic705 {
         return out
     }
 
+    internal fun isMemoryRadio(addressKnown: Boolean): Boolean {
+        val selected = model.value
+        return (selected == RigModels.IC9700 || selected == RigModels.IC705) &&
+            (modelPreference == selected.id || (addressKnown && civAddress == selected.civAddress))
+    }
+
+    internal fun usbMemoriesConnected() = running && !net && state.value.link == RigState.Link.CONNECTED &&
+        radioMemories.status.value.phase != MemoryStatus.Phase.DISCONNECTED
+
+    internal fun openMemories(
+        context: Context, source: String, linkReady: () -> Boolean = { true }, sendFrame: (ByteArray) -> Unit,
+    ) {
+        val address = civAddress
+        val layout = MemoryLayout.entries.firstOrNull { it.model == model.value } ?: return
+        fun ready() = model.value == layout.model && civAddress == address &&
+            state.value.canReadMemories(layout.model) && linkReady()
+        radioMemories.open(source, uk.hamdigital.core.RadioMemoryArchive(context), ::ready, layout, network = net) { request ->
+            if (ready()) sendFrame(frame(*request))
+        }
+    }
+
     /** Send a command (bytes after the addresses, before FD). */
     private fun send(vararg body: Int) {
+        if (body.isNotEmpty() && body[0] == 0x27) {
+            scopeStream.control(body)
+            return
+        }
         val f = frame(*body)
         if (net) { IcomNet.civ(f); return }            // over WiFi
         val p = port ?: return
@@ -540,7 +631,11 @@ object Ic705 {
     @Volatile private var atuSawTuning = false
 
     /** IcomNet: logged in (or not) to the radio over WiFi. */
-    fun netConnected(on: Boolean, why: String = "") {
+    fun netConnected(on: Boolean, why: String = "", addressKnown: Boolean = false) {
+        // AUTO falls back to an IC-705 UI even if an unknown radio has not identified itself.
+        wlan705 = on && model.value == RigModels.IC705 && isMemoryRadio(addressKnown) && !IcomNet.isGatewayConnection()
+        squelch.reset(if (wlan705) SystemClock.elapsedRealtime() else -1L)
+        if (on || net || port == null) radioMemories.close()
         android.util.Log.d("IcomNet", "netConnected($on, $why)")
         if (!on) {
             cancelAtuWatchdog()
@@ -548,8 +643,14 @@ object Ic705 {
             atuSawTuning = false
             atuQuietUntil = 0L
         }
+        localChannels.clear()
         sessionEpoch.incrementAndGet()
         net = on; netPoll?.cancel(); netPoll = null; meterPoll?.cancel(); meterPoll = null
+        synchronized(netCivBuffer) {
+            netCivBuffer.reset()
+            // Losing a network login must not disable an existing USB control session.
+            if (on || port == null) scopeStream.session(on)
+        }
         if (on) {
             if (port != null) disconnect("Using WiFi")     // (one link at a time)
             baselineRf = -1; baselineSql = -1; baselinePower = -1; baselineFilter = -1; baselineWlanAfSql = -1
@@ -563,7 +664,7 @@ object Ic705 {
             var poll = 0
             var meterTick = 0
             netPoll = java.util.Timer("civ-net", true).apply { scheduleAtFixedRate(object : java.util.TimerTask() { override fun run() {
-                send(0x07); send(0x03); send(0x04); send(0x1A, 0x06); send(0x1C, 0x00)
+                askOperatingState()
                 if (model.value.hasAtu) send(0x1C, 0x01)
                 queryDualVfo()
                 if (model.value.hasDualWatch || model.value.receivers > 1) send(0x16, 0x59)
@@ -571,6 +672,7 @@ object Ic705 {
                 retryPending()
                 if (poll++ % 2 == 0) {
                     send(0x11); askLevels()
+                    if (wlan705) send(0x16, 0x5D)
                     send(0x16, 0x02); send(0x16, 0x12); send(0x16, 0x22); send(0x16, 0x40); send(0x16, 0x41)
                     if (model.value.hasIpPlus) send(0x16, 0x65)
                     send(0x27, 0x1A)
@@ -578,6 +680,7 @@ object Ic705 {
             } }, 500, 1000) }
             meterPoll = java.util.Timer("civ-meter", true).apply { scheduleAtFixedRate(object : java.util.TimerTask() { override fun run() {
                 val tick = meterTick++
+                askSquelch()
                 send(0x15, 0x02)
                 if (tick % 2 == 0) {
                     send(0x15, 0x11); send(0x15, 0x12); send(0x15, 0x13); send(0x15, 0x14)
@@ -597,28 +700,42 @@ object Ic705 {
     /** IcomNet: CI-V bytes from the radio (one or more frames). */
     fun netFrame(data: ByteArray) {
         synchronized(netCivBuffer) {
-            netCivBuffer.write(data)
-            val bytes = netCivBuffer.toByteArray()
+            val bytes = if (netCivBuffer.size() == 0) data else {
+                netCivBuffer.write(data)
+                netCivBuffer.toByteArray()
+            }
             var start = -1
-            var consumed = 0
             for (i in bytes.indices) {
                 val value = bytes[i].toInt() and 0xFF
                 if (start < 0 && value == 0xFE) start = i
                 if (start >= 0 && value == 0xFD) {
-                    handle(bytes.copyOfRange(start, i + 1))
-                    consumed = i + 1
+                    // Route 27 00 directly. A spectrum packet can contain hundreds of samples
+                    // that the ordinary CI-V handler would otherwise box as a List<Int>.
+                    if (i - start >= 7 && bytes[start + 1] == 0xFE.toByte() &&
+                        bytes[start + 4] == 0x27.toByte() && bytes[start + 5] == 0.toByte()) {
+                        scopeStream.accept(bytes, start + 7, i)
+                    } else {
+                        handle(bytes.copyOfRange(start, i + 1))
+                    }
                     start = -1
                 }
             }
             netCivBuffer.reset()
             if (start >= 0) netCivBuffer.write(bytes, start, bytes.size - start)
-            else if (bytes.size - consumed > 256) netCivBuffer.reset()
         }
     }
 
+    /** Step from the latest request even when an older CI-V reply is still in flight. */
+    internal fun tuningBaseHz(rig: RigState): Long = pendingFrequency?.takeIf {
+        it.targetVfo == rig.selectedVfo && System.currentTimeMillis() < it.deadline
+    }?.expected ?: rig.freqHz
+
     /** Tune to [hz]. */
-    fun setFrequency(hz: Long): Boolean {
+    fun setFrequency(hz: Long): Boolean = writeFrequency(hz, fromChannel = false)
+
+    private fun writeFrequency(hz: Long, fromChannel: Boolean): Boolean {
         if (!model.value.canReceive(hz) || state.value.vfoSwitching) return false
+        if (!fromChannel) localChannels.clear()
         pendingFrequency = PendingFrequency(hz, System.currentTimeMillis() + 1_800L, 0, state.value.selectedVfo)
         repeat(3) { send(0x05, *hzToBcd(hz)) }
         send(0x03)
@@ -740,7 +857,7 @@ object Ic705 {
         if (mode == 0x22 && !(model.value.id == RigModels.IC9700.id && state.value.freqHz in 1_240_000_000L..1_300_000_000L)) return
         pendingFilter = null
         send(0x06, mode, filter)
-        send(0x1A, 0x06, if (data) 0x01 else 0x00, if (data) 0x01 else 0x00)
+        send(0x1A, 0x06, if (data) 0x01 else 0x00, if (data) filter else 0x00)
     }
 
     /** CI-V applies mode and DATA to the selected VFO, so select the target first and leave enough time for the radio to switch. */
@@ -784,11 +901,13 @@ object Ic705 {
 
     fun setScopeFast() { setScopeSpeed(0) }
     fun setScopeSpeed(value: Int) {
+        if (!scopeStream.active) return
         val v = value.coerceIn(0, 2)
         set { it.copy(scopeSpeed = v) }
         sendRepeated(0x27, 0x1A, 0x00, v); send(0x27, 0x1A, 0x00)
     }
     fun setScopeSpan(value: Int) {
+        if (!scopeStream.active) return
         val v = value.coerceIn(0, 7)
         set { it.copy(scopeSpan = v) }
         val bcd = hzToBcd(SPANS_HZ[v])
@@ -809,6 +928,7 @@ object Ic705 {
         queryDualVfo()
     }
     private fun beginVfoTransaction() {
+        localChannels.clear()
         vfoTransactions.incrementAndGet()
         set { it.copy(vfoSwitching = true) }
     }
@@ -834,7 +954,8 @@ object Ic705 {
                 vfoEpoch.incrementAndGet()
                 vfoQueries.clear()
                 vfoSwitchPendingUntil = System.currentTimeMillis() + 900L
-                sendRepeated(0x07, 0xB0)
+                // Exchange is a toggle. Repeating it would undo the first exchange.
+                send(0x07, 0xB0)
                 send(0x03); send(0x04); send(0x1A, 0x06); send(0x1A, 0x03)
                 queryDualVfo()
             } finally {
@@ -843,11 +964,13 @@ object Ic705 {
         }
     }
     fun civ(vararg body: Int) { send(*body) }
-    fun requestScope() {
-        send(0x27, 0x10, 0x01); send(0x27, 0x11, 0x01); send(0x27, 0x14, 0x00)
-        send(0x27, 0x15, 0x00); send(0x27, 0x17, 0x00); send(0x27, 0x1A, 0x00)
-        if (model.value.receivers > 1) send(0x27, 0x12)
+    fun setScopeEnabled(enabled: Boolean) = synchronized(netCivBuffer) {
+        // Discard a partial scope packet across a toggle, preserving unrelated CI-V replies.
+        if (scopeStream.active != enabled && netCivBuffer.size() > 4 &&
+            netCivBuffer.toByteArray()[4] == 0x27.toByte()) netCivBuffer.reset()
+        scopeStream.setEnabled(enabled)
     }
+    fun requestScope() = scopeStream.request()
 
     fun setDualWatch(on: Boolean) {
         if (model.value.receivers < 2) return
@@ -875,6 +998,7 @@ object Ic705 {
     /** IC-9700 main/sub receiver selection (CI-V 07 D0 / D1). */
     fun selectMainReceiver(sub: Boolean) {
         if (model.value.receivers < 2) return
+        localChannels.clear()
         val value = if (sub) 1 else 0
         set { it.copy(mainSub = value) }
         sendRepeated(0x07, if (sub) 0xD1 else 0xD0)
@@ -886,7 +1010,7 @@ object Ic705 {
 
     /** IC-9700 scope source selection (CI-V 27 12). */
     fun setScopeReceiver(sub: Boolean) {
-        if (model.value.receivers < 2) return
+        if (!scopeStream.active || model.value.receivers < 2) return
         val value = if (sub) 1 else 0
         set { it.copy(scopeReceiver = value) }
         sendRepeated(0x27, 0x12, value)
@@ -894,7 +1018,7 @@ object Ic705 {
     }
     /** Scope fallback: show the centre frequency even while a CI-V reply is pending. */
     fun scopeCenter(hz: Long) {
-        if (hz <= 0) return
+        if (!scopeStream.active || hz <= 0) return
         val current = state.value.freqHz
         if (current <= 0 || kotlin.math.abs(current - hz) > 100) {
             set { if (it.selectedVfo == 0) it.copy(freqHz = hz, freqAHz = hz) else it.copy(freqHz = hz, freqBHz = hz) }
@@ -927,8 +1051,18 @@ object Ic705 {
         setLevel(0x06, nr)
     }
     /** Route the radio's squelched receive audio into the WLAN stream. */
-    fun setWlanAfSql(on: Boolean) { sendRepeated(0x1A, 0x05, 0x01, 0x15, if (on) 1 else 0) }
-    /** A one-tap test path for silent phone audio: open SQL and enable WLAN AF audio. */
+    fun setWlanAfSql(on: Boolean) {
+        if (net && wlan705) sendRepeated(0x1A, 0x05, 0x01, 0x15, if (on) 1 else 0)
+    }
+    /** Only a user action may change the radio's persistent WLAN output selection. */
+    internal fun selectWlanAf() {
+        val rig = state.value
+        if (!net || !wlan705 || !rig.canSelectWlanAf()) return
+        IcomNet.civ(frame(0x1A, 0x05, 0x01, 0x14, 0x00))
+        // Playback remains muted until the radio confirms the new output type.
+        IcomNet.civ(frame(0x1A, 0x05, 0x01, 0x14))
+    }
+    /** Open squelch and enable WLAN AF audio to restore reception on the phone. */
     fun restoreReceiveAudio() { setSquelch(0); setWlanAfSql(true) }
     /** Level commands 0x14 use a hundreds byte followed by a packed BCD tens/ones byte.
      *  128 is 01 28, 100 is 01 00 and 255 is 02 55. */
@@ -946,11 +1080,40 @@ object Ic705 {
         if (baselineFilter >= 0 && supportsFilter(state.value.mode)) setFilterIndex(baselineFilter)
         if (baselineWlanAfSql >= 0) setWlanAfSql(baselineWlanAfSql == 1)
     }
-    fun askLevels() { send(0x14, 0x02); send(0x14, 0x03); send(0x14, 0x06); send(0x14, 0x0A); send(0x1A, 0x03); send(0x1A, 0x05, 0x01, 0x15) }
+    fun askLevels() {
+        send(0x14, 0x02); send(0x14, 0x03); send(0x14, 0x06); send(0x14, 0x0A); send(0x1A, 0x03)
+        if (wlan705) {
+            send(0x1A, 0x05, 0x01, 0x14)
+            send(0x1A, 0x05, 0x01, 0x15)
+        }
+        if (net) IcomNet.voiceInput?.poll()
+    }
+
+    private fun askOperatingState() {
+        // Bare 07 selects VFO mode on the IC-705, including while browsing a memory.
+        if (model.value != RigModels.IC705) send(0x07)
+        send(0x03); send(0x04); send(0x1A, 0x06); send(0x1C, 0x00)
+    }
+
+    private fun askSquelch() {
+        if (wlan705) {
+            val now = SystemClock.elapsedRealtime()
+            val previous = state.value
+            val carrier = squelch.status(0x01, now)
+            val tone = squelch.status(0x05, now)
+            if (previous.carrierSql != carrier || previous.toneSql != tone) {
+                _state.compareAndSet(previous, previous.copy(carrierSql = carrier, toneSql = tone))
+            }
+            send(0x15, 0x01)
+            send(0x15, 0x05)
+        }
+    }
 
     /** Load current radio state on connect without changing it. */
     fun askAll() {
-        send(0x07); send(0x03); send(0x04); send(0x1A, 0x06); send(0x1C, 0x00)
+        if (wlan705) send(0x1A, 0x05, 0x01, 0x14)
+        askSquelch()
+        askOperatingState()
         if (model.value.hasAtu) send(0x1C, 0x01)
         queryDualVfo()
         send(0x11)
@@ -1011,7 +1174,8 @@ object Ic705 {
     }
 
     /** Key / unkey the transmitter; false means the command was not sent. */
-    fun ptt(on: Boolean): Boolean {
+    fun ptt(on: Boolean, voiceToken: Long = 0L): Boolean {
+        if (on && voiceToken != 0L && !net) return false
         if (on && (uk.hamdigital.core.TxSafety.inCommunicationMode() || PttLock.locked.value || !TxControl.licensed ||
                 !model.value.canTransmit(state.value.freqHz, state.value.mode) || state.value.link != RigState.Link.CONNECTED)) return false
         if (on) {
@@ -1022,7 +1186,7 @@ object Ic705 {
             set { it.copy(pttOffConfirmations = 0) }
         }
         if (net) {
-            if (!IcomNet.ptt(on)) {
+            if (!IcomNet.ptt(on, voiceToken)) {
                 if (on) set { it.copy(txRequested = false) }
                 return false
             }
@@ -1210,10 +1374,10 @@ object Ic705 {
         sendRepeated(0x0F, v)
     }
 
-    fun setDuplex(mode: Int, offsetHz: Long) {
+    fun setDuplex(mode: Int, offsetHz: Long, targetHz: Long = tuningBaseHz(state.value)) {
         val v = Ic705Codec.duplexMode(mode)
-        val offset = offsetHz.takeIf { it > 0L }?.let(Ic705Codec::normalizedOffsetHz)
-        if (offset != null) setOffsetHz(offset)
+        val offset = offsetHz.takeIf { it > 0L }?.let { Ic705Codec.normalizedOffsetHz(it, model.value, targetHz) }
+        if (offset != null) setOffsetHz(offset, targetHz)
         set { it.copy(split = v) }
         pendingDuplex = PendingDuplex(v, offset, System.currentTimeMillis() + 6_000L)
         sendRepeated(0x0F, v)
@@ -1221,6 +1385,8 @@ object Ic705 {
         val epoch = sessionEpoch.get()
         duplexQueryExecutor.execute {
             try {
+                // Skip obsolete readbacks immediately when the dial recalled several presets.
+                if (generation != duplexQueryGeneration.get() || epoch != sessionEpoch.get() || !net) return@execute
                 Thread.sleep(350L)
                 if (generation != duplexQueryGeneration.get() || epoch != sessionEpoch.get() || !net) return@execute
                 if (offset != null) send(0x0C)
@@ -1245,9 +1411,10 @@ object Ic705 {
         }
     }
 
-    fun setOffsetHz(hz: Long) {
-        val value = Ic705Codec.normalizedOffsetHz(hz)
-        val b = Ic705Codec.repeaterOffsetBcd(value)
+    fun setOffsetHz(hz: Long, targetHz: Long = tuningBaseHz(state.value)) {
+        val rigModel = model.value
+        val value = Ic705Codec.normalizedOffsetHz(hz, rigModel, targetHz)
+        val b = Ic705Codec.repeaterOffsetBcd(value, rigModel, targetHz)
         pendingDuplex = PendingDuplex(Ic705Codec.duplexState(state.value.split), value, System.currentTimeMillis() + 1_500L)
         set { it.copy(offsetHz = value) }
         sendRepeated(0x0D, b[0], b[1], b[2])
@@ -1266,19 +1433,24 @@ object Ic705 {
         set { it.copy(dtcsCode = code.coerceIn(0, 9999)) }; sendRepeated(0x1B, 0x02, t[0], t[1], t[2]); send(0x1B, 0x02)
     }
 
-    fun applyChannel(hz: Long, mode: Int, data: Boolean, toneMode: Int, toneTenths: Int, tsqlTenths: Int, dtcsCode: Int, split: Int, offsetHz: Long): Boolean {
-        if (!setFrequency(hz)) return false
-        setChannelMode(mode, data)
-        applyChannelConfiguration(toneMode, toneTenths, tsqlTenths, dtcsCode, split, offsetHz)
-        return true
+    internal fun applyChannel(channel: SavedChannel): Boolean = with(channel) {
+        if (memory != null && (memory.viewOnly || this !in radioMemories.channels.value ||
+                memory.modelId != model.value.id || !state.value.canReadMemories(model.value))) return false
+        if (model.value == RigModels.IC705 && model.value.canReceive(hz) && !state.value.vfoSwitching) send(0x07)
+        if (!writeFrequency(hz, fromChannel = true)) return false
+        setChannelMode(modeCode, data, memory?.filter ?: 1)
+        applyChannelConfiguration(toneMode, toneTenths, tsqlTenths, dtcsCode, split, offsetHz,
+            targetHz = hz, dtcsPolarity = memory?.dtcsPolarity ?: 0)
+        true
     }
 
     /** Restore the saveable repeater/tone state after a channel is selected. */
-    fun applyChannelConfiguration(toneMode: Int, toneTenths: Int, tsqlTenths: Int, dtcsCode: Int, split: Int, offsetHz: Long) {
-        if (split == 0x01) setSplit(0x01) else setDuplex(split, offsetHz)
+    fun applyChannelConfiguration(toneMode: Int, toneTenths: Int, tsqlTenths: Int, dtcsCode: Int, split: Int, offsetHz: Long,
+                                  targetHz: Long = tuningBaseHz(state.value), dtcsPolarity: Int = 0) {
+        if (split == 0x01) setSplit(0x01) else setDuplex(split, offsetHz, targetHz)
         if (toneTenths > 0) setToneFrequency(toneTenths)
         if (tsqlTenths > 0) setTsqlFrequency(tsqlTenths)
-        if (dtcsCode > 0) setDtcsCode(dtcsCode)
+        if (dtcsCode > 0) setDtcsCode(dtcsCode, dtcsPolarity and 0x10 != 0, dtcsPolarity and 0x01 != 0)
         setToneMode(toneMode.coerceIn(0, 9))
     }
 

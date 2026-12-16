@@ -22,6 +22,13 @@ class ExternalPttBroadcastReceiver : BroadcastReceiver() {
         val hytera = ExternalPttBroadcasts.isHyteraPlatform() && ExternalPttBroadcasts.hyteraEvent(intent) != null
         if (!hytera && ExternalPttBroadcasts.typeOf(action) == null) return
         if (Build.VERSION.SDK_INT < 37 && !hytera) return
+        // Keep the two foreground/service deliveries and the Binder edges in order.
+        // The application's settings collector already configures ExternalPtt.
+        if (hytera && ExternalPttBroadcasts.isPdc690()) {
+            val down = ExternalPttBroadcasts.hyteraEvent(intent) == android.view.KeyEvent.ACTION_DOWN
+            uk.hamdigital.hytera.Pdc690Keys.submit(down, broadcast = true)
+            return
+        }
         val senderPackage = if (Build.VERSION.SDK_INT >= 37) getSentFromPackage() else null
         val pending = goAsync()
         Thread({

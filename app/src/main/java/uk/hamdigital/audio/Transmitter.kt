@@ -18,9 +18,19 @@ import android.os.Build
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import uk.hamdigital.core.PttLock
+import uk.hamdigital.core.RigModel
 import uk.hamdigital.core.TxControl
 import uk.hamdigital.rig.Ic705
 import uk.hamdigital.rig.RigState
+import java.util.Locale
+
+internal fun radioRestriction(model: RigModel, state: RigState): String {
+    if (!model.canTransmit(state.freqHz)) {
+        val mhz = "%.6f".format(Locale.ROOT, state.freqHz / 1_000_000.0).trimEnd('0').trimEnd('.')
+        return "$mhz MHz 超出 ${model.displayName} 的发射频段"
+    }
+    return "当前 ${state.mode} 模式不支持发射"
+}
 
 object Transmitter {
     private val _on = MutableStateFlow(false)         // transmitting now
@@ -29,7 +39,8 @@ object Transmitter {
     @Volatile private var stop = false                // Halt
     @Volatile private var thread: Thread? = null      // the transmission
     @Volatile var owner = ""; private set             // the mode sending (Mode.name: "FT8", "WSPR" ...)
-    val threadRunning: Boolean get() = thread != null || streamOn
+    @Volatile private var pendingVoice = 0L
+    val threadRunning: Boolean get() = thread != null || streamOn || pendingVoice != 0L
     private const val WATCHDOG_MS = 130_000L          // longest allowed transmission - or the transmission's own length and 10 s, if longer (SSTV's PD 290 is 289 s)
 
     /** The IC-705's (or any) USB sound card's output, if plugged in. */
@@ -41,11 +52,12 @@ object Transmitter {
     fun blocked(ctx: Context, callsign: String): String? = when {
         uk.hamdigital.core.TxSafety.inCommunicationMode() -> "电话通话中禁止发射"
         uk.hamdigital.core.PttLock.locked.value -> "PTT 已锁定，请先解锁"
-        callsign.isBlank() -> "请先在设置中填写呼号"
-        !uk.hamdigital.core.TxControl.licensed -> "请先在设置中确认发射许可提示"
+        callsign.isBlank() -> "请在“设置 → 我的台站”中填写呼号"
+        !uk.hamdigital.core.TxControl.licensed -> "请在“设置 → 音频与发射”中确认发射许可"
         Ic705.state.value.link != RigState.Link.CONNECTED -> "${Ic705.model.value.displayName} 控制链路未连接，无法发射"
         !uk.hamdigital.rig.IcomNet.radioStateReady() -> "正在读取电台状态，请稍候"
-        !Ic705.model.value.canTransmit(Ic705.state.value.freqHz, Ic705.state.value.mode) -> "当前频率/模式不允许发射"
+        !Ic705.model.value.canTransmit(Ic705.state.value.freqHz, Ic705.state.value.mode) ->
+            radioRestriction(Ic705.model.value, Ic705.state.value)
         Ic705.net -> if (uk.hamdigital.rig.IcomNet.transmitPathReady()) null else "${Ic705.model.value.displayName} 音频通道尚未就绪"
         usbOutput(ctx) == null -> "未发现 ${Ic705.model.value.displayName} USB 声卡"
         else -> null
@@ -58,7 +70,7 @@ object Transmitter {
      */
     fun send(ctx: Context, callsign: String, audio: ShortArray, rate: Int, startAtMs: Long = 0, tag: String = "", onDone: (Boolean) -> Unit = {}, expectedGeneration: Long = -1L): Boolean = synchronized(streamLock) {
         blocked(ctx, callsign)?.let { lastError.value = it; return false } // safety first
-        if (thread != null || streamOn) { lastError.value = "已有发射任务"; return false }
+        if (threadRunning) { lastError.value = "已有发射任务"; return false }
         val txToken = TxControl.beginTxIfCurrent(expectedGeneration) ?: run {
             lastError.value = "发射已取消，未启动"
             return false
@@ -194,6 +206,8 @@ object Transmitter {
     private var rsT = 0.0; private var rsPrev: Short = 0 // WiFi: resampling to 12 kHz (position, last sample)
     private var streamWatch: java.util.Timer? = null  // the time-out and the link check
     private var streamFocusManager: AudioManager? = null
+    private var borrowedStreamFocus: (() -> Unit)? = null
+    private var borrowedOneShotFocus: (() -> Unit)? = null
     private var streamFocusRequest: Any? = null
     private var streamLegacyFocusListener: AudioManager.OnAudioFocusChangeListener? = null
     private var oneShotFocusManager: AudioManager? = null
@@ -202,16 +216,35 @@ object Transmitter {
     private var oneShotWatch: java.util.Timer? = null
     private const val STREAM_MAX_MS = 120_000L        // longest voice stream (2 minutes): a stuck PTT releases here
     private val streamLock = Any()
+
+    // Reserve the transmitter while the radio confirms its modulation input.
+    internal fun reserveVoice(token: Long): Boolean = synchronized(streamLock) {
+        if (threadRunning || token <= 0L) return false
+        pendingVoice = token
+        true
+    }
+
+    internal fun releaseVoice(token: Long) = synchronized(streamLock) {
+        if (pendingVoice == token) pendingVoice = 0L
+    }
     @Volatile private var streamWriteCount = 0L
     @Volatile private var streamSourceToken = 0L
 
     /** Key the radio for a stream of [rate] Hz audio from mode [tag] (then streamWrite, stopStream). False (with
      *  lastError) if it cannot start - the same checks as send. */
-    fun startStream(ctx: Context, callsign: String, rate: Int, tag: String, sourceToken: Long = 0L): Boolean = synchronized(streamLock) {
+    fun startStream(
+        ctx: Context, callsign: String, rate: Int, tag: String, sourceToken: Long = 0L,
+        expectedGeneration: Long = -1L,
+    ): Boolean = synchronized(streamLock) {
         blocked(ctx, callsign)?.let { lastError.value = it; return false }
-        if (thread != null || streamOn) { lastError.value = "已有发射任务"; return false }
+        val voiceToken = if (tag == "VOICE" && expectedGeneration >= 0L) sourceToken else 0L
+        if (thread != null || streamOn || pendingVoice != voiceToken) { lastError.value = "已有发射任务"; return false }
         if (Ic705.net && !uk.hamdigital.rig.IcomNet.streamAvailable()) { lastError.value = "${Ic705.model.value.displayName} 音频/CI-V 通道未就绪"; return false }
-        val txToken = TxControl.beginTx()
+        if (voiceToken != 0L && !Ic705.net) { lastError.value = "语音连接已断开"; return false }
+        val txToken = TxControl.beginTxIfCurrent(expectedGeneration) ?: run {
+            lastError.value = "语音请求已取消"
+            return false
+        }
         if (!acquireStreamFocus(ctx, txToken)) {
             TxControl.cancelTx()
             lastError.value = "音频通道被其他应用占用，未发射"
@@ -226,9 +259,10 @@ object Transmitter {
             if (PttLock.locked.value || !TxControl.isCurrent(txToken)) throw IllegalStateException("PTT 已锁定")
             if (Ic705.net) {
                 if (!uk.hamdigital.rig.IcomNet.streamStart()) throw IllegalStateException("TX 音频流启动失败")
-                if (!Ic705.ptt(true)) throw IllegalStateException("PTT 指令未发送")
+                if (!Ic705.ptt(true, voiceToken)) throw IllegalStateException("PTT 指令未发送")
                 if (!uk.hamdigital.rig.IcomNet.streamHealthy()) throw IllegalStateException("TX 音频流未进入运行状态")
             } else {
+                if (voiceToken != 0L) throw IllegalStateException("语音连接已断开")
                 track = AudioTrack.Builder()
                     .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                     .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
@@ -240,6 +274,7 @@ object Transmitter {
                 if (!Ic705.ptt(true)) throw IllegalStateException("PTT 指令未发送")
             }
             streamOn = true
+            pendingVoice = 0L
             keyed(true)
         } catch (e: Exception) {
             streamOn = false
@@ -281,15 +316,15 @@ object Transmitter {
                     !Ic705.net && Ic705.state.value.link != RigState.Link.CONNECTED -> "${Ic705.model.value.displayName} 控制链路断开，已停止发射"
                     else -> null
                 }
-                if (why != null) { lastError.value = why; stopStream() }
+                if (why != null) { lastError.value = why; stopStream(expectedGeneration = txToken) }
             } }, 200, 200)
         }
         true
     }
 
     /** The stream's next samples (at its rate). Blocks briefly over USB while the sound card's buffer is full. */
-    fun streamWrite(s: ShortArray, n: Int = s.size) {
-        if (!streamOn) return
+    fun streamWrite(s: ShortArray, n: Int = s.size, sourceToken: Long = 0L) {
+        if (!streamOn || (sourceToken != 0L && sourceToken != streamSourceToken)) return
         streamWriteCount++
         if (Ic705.net) {                              // to 12 kHz (linear), into the network queue
             // A 12 kHz stream is already at the ICOM rate. Running it through
@@ -323,10 +358,12 @@ object Transmitter {
     }
 
     /** End the stream: always force PTT off, even if the stream was already marked stopped. */
-    fun stopStream(expectedOwner: String? = null, expectedSourceToken: Long? = null) {
+    fun stopStream(expectedOwner: String? = null, expectedSourceToken: Long? = null, expectedGeneration: Long? = null) {
         var stopped = false
         var sourceToken = 0L
         synchronized(streamLock) {
+            // Focus and watchdog callbacks use the TX generation to identify the active stream.
+            if (expectedGeneration != null && (!streamOn || streamGeneration != expectedGeneration)) return
             if (expectedOwner != null && owner != expectedOwner) return
             if (expectedSourceToken != null && streamSourceToken != expectedSourceToken) return
             sourceToken = streamSourceToken
@@ -344,14 +381,19 @@ object Transmitter {
         if (stopped) VoiceTx.cancelCapture(sourceToken)
     }
 
-    private fun acquireStreamFocus(ctx: Context, sourceToken: Long): Boolean {
+    private fun acquireStreamFocus(ctx: Context, txToken: Long): Boolean {
+        val onLoss = { stopStream(expectedGeneration = txToken) }
+        if (Pdc690AudioFocus.borrow(onLoss)) {
+            borrowedStreamFocus = onLoss
+            return true
+        }
         val manager = ctx.getSystemService(AudioManager::class.java) ?: return false
         if (Build.VERSION.SDK_INT < 26) {
             val listener = AudioManager.OnAudioFocusChangeListener { change ->
                 if (change == AudioManager.AUDIOFOCUS_LOSS ||
                     change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
                     change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
-                    stopStream(expectedSourceToken = sourceToken)
+                    onLoss()
                 }
             }
             if (manager.requestAudioFocus(listener, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
@@ -371,7 +413,7 @@ object Transmitter {
                 if (change == AudioManager.AUDIOFOCUS_LOSS ||
                     change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
                     change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
-                    stopStream(expectedSourceToken = sourceToken)
+                    onLoss()
                 }
             }
             .build()
@@ -382,6 +424,8 @@ object Transmitter {
     }
 
     private fun releaseStreamFocus() {
+        borrowedStreamFocus?.let { Pdc690AudioFocus.finish(it) }
+        borrowedStreamFocus = null
         val request = streamFocusRequest
         val legacy = streamLegacyFocusListener
         val manager = streamFocusManager
@@ -398,19 +442,26 @@ object Transmitter {
     }
 
     private fun acquireOneShotFocus(ctx: Context, txToken: Long): Boolean {
+        val onLoss: () -> Unit = {
+            synchronized(streamLock) {
+                if (TxControl.isCurrent(txToken) && thread != null) {
+                    TxControl.cancelTx()
+                    stop = true
+                    forcePttOff()
+                }
+            }
+        }
+        if (Pdc690AudioFocus.borrow(onLoss)) {
+            borrowedOneShotFocus = onLoss
+            return true
+        }
         val manager = ctx.getSystemService(AudioManager::class.java) ?: return false
         if (Build.VERSION.SDK_INT < 26) {
             val listener = AudioManager.OnAudioFocusChangeListener { change ->
                 if (change == AudioManager.AUDIOFOCUS_LOSS ||
                     change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
                     change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
-                    synchronized(streamLock) {
-                        if (TxControl.isCurrent(txToken)) {
-                            TxControl.cancelTx()
-                            stop = true
-                            forcePttOff()
-                        }
-                    }
+                    onLoss()
                 }
             }
             if (manager.requestAudioFocus(listener, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
@@ -430,13 +481,7 @@ object Transmitter {
                 if (change == AudioManager.AUDIOFOCUS_LOSS ||
                     change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
                     change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
-                    synchronized(streamLock) {
-                        if (TxControl.isCurrent(txToken)) {
-                            TxControl.cancelTx()
-                            stop = true
-                            forcePttOff()
-                        }
-                    }
+                    onLoss()
                 }
             }
             .build()
@@ -447,6 +492,8 @@ object Transmitter {
     }
 
     private fun releaseOneShotFocus() {
+        borrowedOneShotFocus?.let { Pdc690AudioFocus.finish(it) }
+        borrowedOneShotFocus = null
         val request = oneShotFocusRequest
         val legacy = oneShotLegacyFocusListener
         val manager = oneShotFocusManager

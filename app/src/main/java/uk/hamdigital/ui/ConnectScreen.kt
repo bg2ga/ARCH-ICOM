@@ -61,6 +61,8 @@ fun ConnectScreen(vm: MainViewModel) {
     var audio by rememberSaveable { mutableStateOf((active?.audioPort ?: saved.wifiAudioPort).toString()) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var routeChanging by remember { mutableStateOf(false) }
+    val embeddedLogin = busy && uk.hamdigital.tailnet.Tailnet.enabled(ctx)
     var pendingProfile by remember { mutableStateOf<RadioProfile?>(null) }
     var pendingGeneration by remember { mutableStateOf(0L) }
     var pendingSavedGeneration by remember { mutableStateOf(0L) }
@@ -71,6 +73,18 @@ fun ConnectScreen(vm: MainViewModel) {
     var proceedWithoutSavedProfile by remember { mutableStateOf(false) }
     var suppressAutoNavigation by remember { mutableStateOf(false) }
     var profileMenu by remember { mutableStateOf(false) }
+    val route by IcomNet.routeUse.collectAsStateWithLifecycle()
+
+    fun cancelConnection() {
+        IcomNet.suppressAutoLogin()
+        IcomNet.disconnect()
+        vm.updateSettings { it.copy(audio = AudioChoice.WIFI) }
+        busy = false
+        pendingProfile = null
+        pendingGeneration = 0L
+        pendingSavedGeneration = 0L
+        error = "已取消连接"
+    }
 
     LaunchedEffect(rig.link, authAcceptedGeneration, authenticatedGeneration, pendingProfile, pendingGeneration, profileSaveFailed, proceedWithoutSavedProfile, suppressAutoNavigation) {
         val pending = pendingProfile
@@ -151,9 +165,11 @@ fun ConnectScreen(vm: MainViewModel) {
                     vm.show(Screen.Control)
                     return@LaunchedEffect
                 }
+                val lastStatus = IcomNet.status.value
                 IcomNet.disconnect()
                 busy = false
-                error = "登录或开机超时。可能是用户名/密码错误，也可能是当前电台仍占用上一次异常关闭的会话；请稍后重试。"
+                error = if (embeddedLogin) "连接超时。$lastStatus"
+                    else "登录或开机超时。请检查用户名和密码。若上次连接异常中断，请稍候再试。"
                 pendingProfile = null
                 pendingGeneration = 0L
             }
@@ -184,6 +200,7 @@ fun ConnectScreen(vm: MainViewModel) {
     }
 
     fun connect(wake: Boolean = true, connectModel: String = modelId, connectCom: Int = gatewayCom.toIntOrNull() ?: 0) {
+        if (routeChanging || IcomNet.routeUse.value != IcomNet.RouteUse.IDLE) return
         modelId = connectModel
         gatewayCom = connectCom.toString()
         val gateway = RigModels.requiresGateway(connectModel)
@@ -338,6 +355,8 @@ fun ConnectScreen(vm: MainViewModel) {
             uk.hamdigital.ui.Text("选择已保存的电台，或输入网络地址和账户信息。", color = Pal.Muted, fontSize = 11.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
             ArchCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(12.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TailnetSection(busy, routeChanging, { routeChanging = it }, ::cancelConnection)
+                    HorizontalDivider(color = Pal.Separator)
                     uk.hamdigital.ui.Text("设备与登录信息", color = Pal.Text2, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         DeviceModelField(modelId, !busy && !IcomNet.hasActiveTarget(), Modifier.weight(1f)) { id ->
@@ -418,13 +437,14 @@ fun ConnectScreen(vm: MainViewModel) {
                     if (active != null) uk.hamdigital.ui.Text("已保存电台 · 凭据已安全保存", color = Pal.Green, fontSize = 10.sp, fontWeight = FontWeight.Medium)
                     if (error.isNotEmpty()) uk.hamdigital.ui.Text(error, color = Pal.Red, fontSize = 12.sp, lineHeight = 17.sp)
                     if (busy) uk.hamdigital.ui.Text(
-                        if (!powerWaitExpired) "正在软开机，请等待约 10 秒，不要反复按开机键。"
+                        if (embeddedLogin) status.ifBlank { "正在检查内置 Tailscale 连接…" }
+                        else if (!powerWaitExpired) "正在远程开机，请等待约 10 秒，勿重复操作。"
                         else "正在建立远程会话；旧会话释放后会自动重试。",
                         color = if (powerWaitExpired) Pal.Text2 else Pal.Cyan,
                         fontSize = 12.sp,
                         lineHeight = 17.sp,
                     )
-                    ArchPressable(onClick = { connect(wake = true) }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(54.dp), contentAlignment = Alignment.Center) {
+                    ArchPressable(onClick = { connect(wake = true) }, enabled = !busy && !routeChanging && route == IcomNet.RouteUse.IDLE, modifier = Modifier.fillMaxWidth().height(54.dp), contentAlignment = Alignment.Center) {
                         Box(
                             Modifier.fillMaxSize().clip(ArchControlShape)
                                 .background(
@@ -436,24 +456,24 @@ fun ConnectScreen(vm: MainViewModel) {
                                     ),
                                 ),
                             contentAlignment = Alignment.Center,
-                        ) { uk.hamdigital.ui.Text(if (busy && !powerWaitExpired) "请等待约 10 秒，正在开机…" else if (busy) "正在连接或等待旧会话释放…" else "登录并开机", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+                        ) {
+                            val label = when {
+                                embeddedLogin -> "正在通过 Tailscale 连接…"
+                                busy && !powerWaitExpired -> "请等待约 10 秒，正在开机…"
+                                busy -> "正在连接或等待旧会话释放…"
+                                else -> "登录并开机"
+                            }
+                            uk.hamdigital.ui.Text(label, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                     if (busy) {
-                        ArchPressable(onClick = {
-                            IcomNet.disconnect()
-                            vm.updateSettings { it.copy(audio = AudioChoice.WIFI) }
-                            busy = false
-                            pendingProfile = null
-                            pendingGeneration = 0L
-                            pendingSavedGeneration = 0L
-                            error = "已取消连接，请检查地址、端口和 VPN 后重新登录"
-                        }, modifier = Modifier.fillMaxWidth().height(36.dp), contentAlignment = Alignment.Center) {
+                        ArchPressable(onClick = ::cancelConnection, modifier = Modifier.fillMaxWidth().height(36.dp), contentAlignment = Alignment.Center) {
                             uk.hamdigital.ui.Text("取消连接", color = Pal.Amber, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                         }
                     }
                 }
             }
-            if (status.isNotBlank()) {
+            if (!embeddedLogin && status.isNotBlank()) {
                 ArchCard(Modifier.fillMaxWidth().padding(top = 10.dp), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp), color = Pal.Surface2) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(7.dp).clip(CircleShape).background(if (status.contains("成功") || status.contains("已连接")) Pal.Green else Pal.Amber))
