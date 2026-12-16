@@ -1,12 +1,14 @@
 package uk.hamdigital.audio
 
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
+import uk.hamdigital.rig.Ic705
 
-/** Plays the IC-705's 12 kHz receive stream through the phone speaker. */
+/** Plays received PCM without changing the system media route. */
 object AudioOut {
     private const val TAG = "AudioOut"
     val error = MutableStateFlow<String?>(null)
@@ -14,25 +16,66 @@ object AudioOut {
     @Volatile private var outputRate = 0
     @Volatile private var inputRate = 0
     @Volatile private var paused = false
+    /** Only accepted output samples count. Opening or resuming an empty track does not. */
+    @Volatile internal var lastWriteMs = -1L
+        private set
     private val owners = mutableSetOf<Any>()
     private var resamplePos = 0.0
     private var previous = 0
+    private var silence = ShortArray(0)
+    private var pdc690Audio: AudioManager? = null
+    @Volatile private var playbackRoute: Pdc690PlaybackRoute? = null
+
+    @Synchronized
+    internal fun configurePdc690(audio: AudioManager?) {
+        pdc690Audio = audio
+    }
+
+    internal fun checkPlaybackRoute() {
+        playbackRoute?.recheck()
+    }
+
+    /** Snapshot the track's actual route, without selecting a device or reading its name. */
+    @Synchronized
+    fun routeSummary(): String {
+        val current = track ?: return "未播放"
+        // MainActivity can open the track before the first received audio frame.
+        if (paused || inputRate == 0) return "未播放"
+        val state = runCatching { current.playState }.getOrNull() ?: return "播放状态未知"
+        if (state != AudioTrack.PLAYSTATE_PLAYING) return "未播放"
+        val type = runCatching { current.routedDevice?.type }.getOrNull()
+        val rate = runCatching { current.sampleRate }.getOrNull()
+        return OutputRoute.describe(type, rate, playbackRoute?.nativePort?.label)
+    }
+
+    private fun AudioTrack.ensurePlaying() {
+        check(state == AudioTrack.STATE_INITIALIZED) { "播放器初始化失败" }
+        if (playState != AudioTrack.PLAYSTATE_PLAYING) {
+            playbackRoute?.invalidate()
+            play()
+        }
+        check(playState == AudioTrack.PLAYSTATE_PLAYING) { "播放器未进入播放状态" }
+    }
 
     @Synchronized
     fun open(owner: Any? = null): String? {
-        if (owner != null) owners.add(owner)
-        if (track != null) {
-            if (paused) {
-                runCatching { track?.play() }
+        val current = track
+        if (current != null) {
+            if (runCatching { current.ensurePlaying() }.isSuccess) {
+                checkPlaybackRoute()
+                if (owner != null) owners.add(owner)
                 paused = false
+                error.value = null
+                return null
             }
-            return null
+            // A stale platform track may fail to restart after a route change.
+            releaseTrack()
         }
         var last = "手机不支持可用的音频输出格式"
         for (rate in listOf(48000, 44100, 24000, 12000)) {
-            val min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            if (min <= 0) continue
             try {
+                val min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                if (min <= 0) continue
                 val t = AudioTrack.Builder()
                     .setAudioAttributes(AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -46,12 +89,20 @@ object AudioOut {
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .setBufferSizeInBytes(maxOf(min, rate / 5 * 2))
                     .build()
-                if (t.state != AudioTrack.STATE_INITIALIZED) {
-                    t.release()
-                    continue
+                val route = pdc690Audio?.let { Pdc690PlaybackRoute(it, t) }
+                try {
+                    route?.start()
+                    t.ensurePlaying()
+                    playbackRoute = route
+                    track = t
+                    checkPlaybackRoute()
+                } finally {
+                    if (track !== t) {
+                        route?.close()
+                        runCatching { t.release() }
+                    }
                 }
-                t.play()
-                track = t
+                if (owner != null) owners.add(owner)
                 outputRate = rate
                 inputRate = 0
                 paused = false
@@ -80,7 +131,10 @@ object AudioOut {
     }
 
     private fun releaseTrack() {
+        lastWriteMs = -1L
         val t = track
+        playbackRoute?.close()
+        playbackRoute = null
         track = null
         outputRate = 0
         inputRate = 0
@@ -98,22 +152,19 @@ object AudioOut {
     /** Pause phone-side playback while the app is in the background. */
     @Synchronized
     fun pause() {
+        lastWriteMs = -1L
         paused = true
         runCatching { track?.pause() }
+        playbackRoute?.let {
+            it.invalidate()
+            runCatching { track?.flush() }
+        }
     }
 
     /** Resume phone-side playback when the app returns to the foreground. */
     @Synchronized
     fun resume() {
-        if (track == null) { open(); return }
-        if (paused) {
-            val result = runCatching { track?.play() }
-            if (result.isSuccess && track?.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                paused = false
-            } else {
-                error.value = "音频输出恢复失败：" + (result.exceptionOrNull()?.message ?: "播放器未进入播放状态")
-            }
-        }
+        open()
     }
 
     /** Accepts protocol receive PCM at its native rate and converts it to the device's working rate. */
@@ -127,9 +178,10 @@ object AudioOut {
             resamplePos = 0.0
             previous = 0
         }
+        val muted = AudioIn.wifi && Ic705.muteNetworkPlayback()
         try {
             if (outputRate == sampleRate) {
-                writeAvailable(out, samples, count)
+                writeAvailable(out, samples, count, muted)
                 return
             }
             val step = sampleRate.toDouble() / outputRate
@@ -147,8 +199,8 @@ object AudioOut {
                 at = resamplePos.toInt()
             }
             resamplePos -= count
-            previous = samples[count - 1].toInt()
-            writeAvailable(out, converted, generated)
+            previous = if (muted) 0 else samples[count - 1].toInt()
+            writeAvailable(out, converted, generated, muted)
         } catch (e: Exception) {
             error.value = "音频输出异常：${e.message ?: "未知错误"}"
             Log.w(TAG, error.value!!)
@@ -158,15 +210,22 @@ object AudioOut {
 
     fun write12k(samples: ShortArray, count: Int) = writePcm(samples, count, 12000)
 
-    private fun writeAvailable(out: AudioTrack, data: ShortArray, count: Int) {
+    private fun writeAvailable(out: AudioTrack, samples: ShortArray, count: Int, squelched: Boolean) {
         if (out.playState != AudioTrack.PLAYSTATE_PLAYING) {
-            val result = runCatching { out.play() }
+            val result = runCatching { out.ensurePlaying() }
             if (result.isFailure || out.playState != AudioTrack.PLAYSTATE_PLAYING) {
                 fail("播放器未能启动：" + (result.exceptionOrNull()?.message ?: "未知错误"))
                 return
             }
+            checkPlaybackRoute()
         }
-        runCatching { out.setVolume(1f) }
+        // Silence queued audio immediately and keep the track clock running. The decoder
+        // shares the incoming PCM, so only substitute silence at the playback boundary.
+        val route = playbackRoute
+        val muted = route?.muteForWrite(squelched) ?: squelched
+        if (route == null) runCatching { out.setVolume(if (muted) 0f else 1f) }
+        if (muted && silence.size < count) silence = ShortArray(count)
+        val data = if (muted) silence else samples
         var offset = 0
         var retries = 0
         while (offset < count) {
@@ -185,6 +244,7 @@ object AudioOut {
             }
             retries = 0
             offset += written
+            lastWriteMs = android.os.SystemClock.elapsedRealtime()
         }
     }
 

@@ -1,6 +1,7 @@
 package uk.hamdigital.ui
 
-import android.graphics.Bitmap
+import androidx.core.graphics.createBitmap
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -10,7 +11,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -18,38 +18,158 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uk.hamdigital.icom.IcomScopeAssembler
 import uk.hamdigital.rig.IcomNet
 import kotlin.math.roundToInt
 
-private const val WATERFALL_ROWS = 120
-private const val AMPLITUDE_MAX = 160f
-
-private fun scopePixel(value: Int): Int {
-    val v = value.coerceIn(0, 160) / AMPLITUDE_MAX
-    val k = Math.pow(v.toDouble(), 0.58).toFloat().coerceIn(0f, 1f)
-    val (r, g, b) = when {
-        k < 0.10f -> Triple(0, 4, 28)
-        k < 0.24f -> Triple(0, 18, 78)
-        k < 0.40f -> Triple(0, 58, 155)
-        k < 0.56f -> Triple(0, 142, 220)
-        k < 0.70f -> Triple(12, 230, 235)
-        k < 0.82f -> Triple(96, 245, 210)
-        k < 0.91f -> Triple(255, 224, 55)
-        k < 0.97f -> Triple(255, 132, 18)
-        else -> Triple(255, 30, 20)
+// One column per radio sample. Compose scales the completed picture, including
+// the grid, without submitting thousands of tiny line segments to RenderThread.
+internal class ScopeRaster {
+    companion object {
+        const val WIDTH = IcomScopeAssembler.AMPLITUDE_COUNT
+        const val WATERFALL_ROWS = 120
+        const val TRACE_ROWS = 168 // Preserve the original 1.4 : 1 height ratio.
+        const val HEIGHT = TRACE_ROWS + WATERFALL_ROWS
+        private const val TRACE_SIZE = WIDTH * TRACE_ROWS
+        private const val MAX_LEVEL = 160
+        private val colors = IntArray(MAX_LEVEL + 1) { level ->
+            val k = Math.pow(level.toDouble() / MAX_LEVEL, 0.58)
+            when {
+                k < 0.10 -> 0xFF00041C
+                k < 0.24 -> 0xFF00124E
+                k < 0.40 -> 0xFF003A9B
+                k < 0.56 -> 0xFF008EDC
+                k < 0.70 -> 0xFF0CE6EB
+                k < 0.82 -> 0xFF60F5D2
+                k < 0.91 -> 0xFFFFE037
+                k < 0.97 -> 0xFFFF8412
+                else -> 0xFFFF1E14
+            }.toInt()
+        }
+        private val heights = IntArray(MAX_LEVEL + 1) { level ->
+            TRACE_ROWS - 1 - (level * (TRACE_ROWS - 1) * 0.94f / MAX_LEVEL).roundToInt()
+        }
+        private val gridX = IntArray(11) { (it * (WIDTH - 1) / 10f).roundToInt() }
+        private val background = IntArray(TRACE_SIZE) { 0xFF070A10.toInt() }.apply {
+            for (x in gridX) for (i in x until size step WIDTH) this[i] = 0xFF1D252B.toInt()
+            for (y in 0 until TRACE_ROWS step TRACE_ROWS / 4) {
+                fill(0xFF1D252B.toInt(), y * WIDTH, (y + 1) * WIDTH)
+            }
+        }
+        private val trailOpacity = intArrayOf(82, 56, 38, 26)
     }
-    return android.graphics.Color.rgb(r, g, b)
+
+    private val pixels = IntArray(WIDTH * HEIGHT)
+    private val waterfall = IntArray(WIDTH * WATERFALL_ROWS) { colors[0] }
+    private var firstRow = 0
+    private val trails = arrayOfNulls<IntArray>(trailOpacity.size)
+
+    // The returned storage is reused. Call setPixels before rendering the next frame.
+    fun render(samples: IntArray?): IntArray {
+        background.copyInto(pixels)
+        if (samples == null) {
+            trails.fill(null)
+            waterfall.fill(colors[0])
+            firstRow = 0
+        } else {
+            require(samples.size == WIDTH)
+            firstRow = if (firstRow == 0) waterfall.size - WIDTH else firstRow - WIDTH
+            for (age in trails.indices.reversed()) {
+                trails[age]?.let { trace(it, trailOpacity[age]) }
+                if (age > 0) trails[age] = trails[age - 1]
+            }
+            // The assembler publishes a new array for every complete frame.
+            trails[0] = samples
+            for (x in 0 until WIDTH) {
+                val level = samples[x].coerceIn(0, MAX_LEVEL)
+                val color = colors[level]
+                waterfall[firstRow + x] = color
+                if (level > 2) vertical(x, heights[level], TRACE_ROWS - 1, color, 77)
+            }
+            trace(samples, 256)
+            vertical(WIDTH / 2, 0, TRACE_ROWS - 1, 0xFFFFFF, 102)
+        }
+        waterfall.copyInto(pixels, TRACE_SIZE, firstRow)
+        waterfall.copyInto(pixels, pixels.size - firstRow, 0, firstRow)
+        for (i in 1..9) vertical(gridX[i], TRACE_ROWS, HEIGHT - 1, 0x1E8BC0, 58)
+        for (y in 1..5) {
+            val start = TRACE_SIZE + y * WATERFALL_ROWS / 6 * WIDTH
+            for (i in start until start + WIDTH) blend(i, 0x1E8BC0, 34)
+        }
+        vertical(WIDTH / 2, TRACE_ROWS, HEIGHT - 1, 0xE8F8FF, 170)
+        return pixels
+    }
+
+    // Adjacent columns meet halfway vertically so even a single-bin peak
+    // stays connected on both sides. Keep a soft edge on the live trace.
+    private fun trace(samples: IntArray, alpha: Int) {
+        var previous = samples[0].coerceIn(0, MAX_LEVEL)
+        for (x in 0 until WIDTH) {
+            val level = samples[x].coerceIn(0, MAX_LEVEL)
+            val y = heights[level]
+            val next = if (x == WIDTH - 1) level else samples[x + 1].coerceIn(0, MAX_LEVEL)
+            val peak = maxOf(previous, level, next)
+            val top = (heights[peak] + y) / 2
+            val bottom = (heights[minOf(previous, level, next)] + y) / 2
+            val color = colors[peak]
+            if (alpha == 256) {
+                if (top > 0) blend((top - 1) * WIDTH + x, color, 72)
+                if (bottom + 1 < TRACE_ROWS) blend((bottom + 1) * WIDTH + x, color, 72)
+            }
+            vertical(x, top, bottom, color, alpha)
+            previous = level
+        }
+    }
+
+    private fun vertical(x: Int, top: Int, bottom: Int, color: Int, alpha: Int) {
+        var index = top * WIDTH + x
+        val last = bottom * WIDTH + x
+        while (index <= last) {
+            blend(index, color, alpha)
+            index += WIDTH
+        }
+    }
+
+    // Opaque RGB interpolation with opacity in 1/256 units.
+    private fun blend(index: Int, color: Int, alpha: Int) {
+        val base = pixels[index]
+        val inverse = 256 - alpha
+        val rb = (color and 0xFF00FF) * alpha + (base and 0xFF00FF) * inverse
+        val g = (color and 0x00FF00) * alpha + (base and 0x00FF00) * inverse
+        pixels[index] = 0xFF000000.toInt() or ((rb ushr 8) and 0xFF00FF) or ((g ushr 8) and 0x00FF00)
+    }
+}
+
+private class ScopePicture(val frame: IcomScopeAssembler.Frame?, val image: ImageBitmap)
+
+@Composable
+private fun RowScope.ScopeTool(title: String, value: String, color: Color, onClick: (() -> Unit)?) {
+    Box(
+        Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(10.dp))
+            .background(color.copy(alpha = 0.10f))
+            .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(title, color = Pal.Text2, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1)
+            Text(value, color = if (onClick == null) Pal.Muted else color, fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold, lineHeight = 15.sp, maxLines = 1)
+        }
+    }
 }
 
 @Composable
@@ -87,64 +207,52 @@ fun IcomScopePanel(
     onFrequencyPreview: ((Long) -> Unit)? = null,
     onFrequencyDragChange: ((Boolean) -> Unit)? = null,
     onFrequencyTap: ((Long) -> Unit)? = null,
+    compactTools: Boolean = false,
 ) {
-    var frame by remember { mutableStateOf<IcomScopeAssembler.Frame?>(null) }
-    val pixels = remember { IntArray(475 * WATERFALL_ROWS) { scopePixel(0) } }
-    val buffers = remember { Array(2) { Bitmap.createBitmap(475, WATERFALL_ROWS, Bitmap.Config.ARGB_8888) } }
-    DisposableEffect(buffers) { onDispose { buffers.forEach { if (!it.isRecycled) it.recycle() } } }
-    var bufferSlot by remember { mutableIntStateOf(0) }
-    var image by remember { mutableStateOf<Bitmap?>(null) }
-    var frameCount by remember { mutableIntStateOf(0) }
+    var picture by remember { mutableStateOf<ScopePicture?>(null) }
     var fps by remember { mutableIntStateOf(0) }
-    var trail1 by remember { mutableStateOf<IntArray?>(null) }
-    var trail2 by remember { mutableStateOf<IntArray?>(null) }
-    var trail3 by remember { mutableStateOf<IntArray?>(null) }
-    var trail4 by remember { mutableStateOf<IntArray?>(null) }
-    var trail5 by remember { mutableStateOf<IntArray?>(null) }
-    LaunchedEffect(refreshFps) {
-        var lastFrameMs = 0L
-        val minFrameMs = (1000L / refreshFps.coerceIn(1, 60)).coerceAtLeast(16L)
-        IcomNet.scope.collect { f ->
-            if (f == null) {
-                frame = null
-                image = null
-                trail1 = null; trail2 = null; trail3 = null; trail4 = null; trail5 = null
-                frameCount = 0
-                lastFrameMs = 0L
-                return@collect
-            }
-            val now = System.currentTimeMillis()
-            if (now - lastFrameMs < minFrameMs) return@collect
-            lastFrameMs = now
-            frame = f
-            frameCount++
-            trail5 = trail4
-            trail4 = trail3
-            trail3 = trail2
-            trail2 = trail1
-            trail1 = f.amplitudes.copyOf()
-            val width = f.amplitudes.size.coerceAtMost(475)
-            if (width > 0) {
-                val slot = bufferSlot
-                image = withContext(Dispatchers.Default) {
-                    System.arraycopy(pixels, 0, pixels, width, pixels.size - width)
-                    for (x in 0 until width) pixels[x] = scopePixel(f.amplitudes[x])
-                    buffers[slot].setPixels(pixels, 0, 475, 0, 0, 475, WATERFALL_ROWS)
-                    buffers[slot]
+    val intervalMs by rememberUpdatedState(1000L / refreshFps.coerceIn(1, 60))
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val raster = withContext(Dispatchers.Default) { ScopeRaster() }
+            val buffers = withContext(Dispatchers.Default) {
+                Array(2) {
+                    createBitmap(ScopeRaster.WIDTH, ScopeRaster.HEIGHT)
+                        .apply { setHasAlpha(false) }
                 }
-                bufferSlot = 1 - slot
+            }
+            val images = buffers.map { it.asImageBitmap() }
+            var slot = 0
+            var frameCount = 0
+            launch {
+                while (true) {
+                    delay(1000)
+                    fps = frameCount
+                    frameCount = 0
+                }
+            }
+            IcomNet.scope.collect { frame ->
+                val startMs = SystemClock.uptimeMillis()
+                val target = buffers[slot]
+                withContext(Dispatchers.Default) {
+                    val pixels = raster.render(frame?.amplitudes)
+                    target.setPixels(pixels, 0, ScopeRaster.WIDTH, 0, 0, ScopeRaster.WIDTH, ScopeRaster.HEIGHT)
+                }
+                // Publish the frequency range and the completed bitmap together.
+                picture = ScopePicture(frame, images[slot])
+                slot = 1 - slot
+                if (frame != null) {
+                    frameCount++
+                    // StateFlow keeps just the newest sample during rendering and pacing.
+                    delay(intervalMs - (SystemClock.uptimeMillis() - startMs))
+                } else {
+                    frameCount = 0
+                    fps = 0
+                }
             }
         }
     }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(1000)
-            fps = frameCount
-            frameCount = 0
-        }
-    }
-    val f = frame
-    val displayFrame by rememberUpdatedState(frame)
     val latestPreview by rememberUpdatedState(onFrequencyPreview)
     val latestTap by rememberUpdatedState(onFrequencyTap)
     val latestDragChange by rememberUpdatedState(onFrequencyDragChange)
@@ -156,7 +264,7 @@ fun IcomScopePanel(
         }
     }
     fun frequencyAt(x: Float, width: Float): Long? {
-        val scope = displayFrame ?: return null
+        val scope = picture?.frame ?: return null
         if (width <= 0f || scope.endMhz <= scope.startMhz) return null
         val mhz = scope.startMhz + (scope.endMhz - scope.startMhz) * (x / width).coerceIn(0f, 1f)
         val hz = (mhz * 1_000_000.0).toLong()
@@ -164,7 +272,7 @@ fun IcomScopePanel(
     }
     fun markerX(width: Float): Float? {
         val hz = cursorHz ?: return null
-        val scope = f ?: return null
+        val scope = picture?.frame ?: return null
         if (width <= 0f || scope.endMhz <= scope.startMhz) return null
         val mhz = hz / 1_000_000.0
         if (mhz !in scope.startMhz..scope.endMhz) return null
@@ -174,7 +282,18 @@ fun IcomScopePanel(
         modifier.clip(RoundedCornerShape(20.dp)).background(Color(0xFF070A10))
             .border(1.dp, Pal.Separator, RoundedCornerShape(20.dp)),
     ) {
-        if (showHeader) Row(
+        if (showHeader && compactTools) {
+            Row(
+                Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                ScopeTool("跨度", spanText, Pal.Cyan, onSpanClick)
+                ScopeTool("扫描速度", speedText.ifBlank { "—" }, Pal.Text2, onSpeedClick)
+                ScopeTool("调谐", if (tuneLocked) "已锁定" else "未锁定",
+                    if (tuneLocked) Pal.Amber else Pal.Text2, onLockClick)
+                ScopeTool("刷新率", "$fps FPS", Pal.Text2, onRefreshClick)
+            }
+        } else if (showHeader) Row(
             Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 3.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -244,88 +363,29 @@ fun IcomScopePanel(
                 } else Modifier,
             ),
         ) {
-            Column(Modifier.fillMaxSize()) {
-        Canvas(Modifier.fillMaxWidth().weight(1.4f)) {
-            drawRect(Color(0xFF070A10))
-            markerX(size.width)?.let { x ->
-                drawLine(Color(0x3330D158), Offset(x, 0f), Offset(x, size.height), 7f)
-                drawLine(Color(0xFF30D158), Offset(x, 0f), Offset(x, size.height), 2f)
-                drawCircle(Color(0xFF30D158), 4.5f, Offset(x, 5f))
-            }
-            for (i in 0..10) {
-                val x = size.width * i / 10f
-                drawLine(Color(0xFF1D252B), Offset(x, 0f), Offset(x, size.height), 1f)
-            }
-            for (i in 0..4) {
-                val y = size.height * i / 4f
-                drawLine(Color(0xFF1D252B), Offset(0f, y), Offset(size.width, y), 1f)
-            }
-            fun drawTrace(a: IntArray?, alpha: Float, width: Float) {
-                if (a == null || a.size < 2) return
-                for (i in 1 until a.size) {
-                    val x1 = (i - 1).toFloat() / (a.size - 1) * size.width
-                    val x2 = i.toFloat() / (a.size - 1) * size.width
-                    val y1 = size.height - (a[i - 1].coerceIn(0, 160) / AMPLITUDE_MAX) * size.height * 0.94f
-                    val y2 = size.height - (a[i].coerceIn(0, 160) / AMPLITUDE_MAX) * size.height * 0.94f
-                    val color = Color(scopePixel(maxOf(a[i - 1], a[i])))
-                    drawLine(color.copy(alpha = alpha * 0.35f), Offset(x1, y1), Offset(x2, y2), width * 3.5f, StrokeCap.Round)
-                    drawLine(color.copy(alpha = alpha), Offset(x1, y1), Offset(x2, y2), width, StrokeCap.Round)
+            Canvas(Modifier.fillMaxSize().graphicsLayer()) {
+                // Read picture here, not during composition. Only this draw node
+                // needs invalidating when the radio emits another frame.
+                picture?.let {
+                    drawImage(it.image, dstSize = IntSize(size.width.toInt(), size.height.toInt()))
                 }
-            }
-            drawTrace(trail5, 0.10f, 1f)
-            drawTrace(trail4, 0.15f, 1f)
-            drawTrace(trail3, 0.22f, 1f)
-            drawTrace(trail2, 0.32f, 1f)
-            drawTrace(trail1, 0.52f, 1f)
-            f?.let { scope ->
-                val count = scope.amplitudes.size.coerceAtLeast(2)
-                val step = size.width / (count - 1)
-                val barWidth = step.coerceAtLeast(1f) * 1.15f
-                for (i in 0 until count) {
-                    val amplitude = scope.amplitudes[i].coerceIn(0, 160)
-                    if (amplitude <= 2) continue
-                    val x = i.toFloat() / (count - 1) * size.width
-                    val y = size.height - (amplitude / AMPLITUDE_MAX) * size.height * 0.94f
-                    drawLine(Color(scopePixel(amplitude)).copy(alpha = 0.30f), Offset(x, y), Offset(x, size.height), barWidth, StrokeCap.Round)
+                markerX(size.width)?.let { x ->
+                    drawLine(Color(0x3330D158), Offset(x, 0f), Offset(x, size.height), 7f)
+                    drawLine(Color(0xFF30D158), Offset(x, 0f), Offset(x, size.height), 2f)
+                    drawCircle(Color(0xFF30D158), 4.5f, Offset(x, 5f))
                 }
-                for (i in 1 until count) {
-                    val x1 = (i - 1).toFloat() / (count - 1) * size.width
-                    val x2 = i.toFloat() / (count - 1) * size.width
-                    val y1 = size.height - (scope.amplitudes[i - 1].coerceIn(0, 160) / AMPLITUDE_MAX) * size.height * 0.94f
-                    val y2 = size.height - (scope.amplitudes[i].coerceIn(0, 160) / AMPLITUDE_MAX) * size.height * 0.94f
-                    val color = Color(scopePixel(maxOf(scope.amplitudes[i - 1], scope.amplitudes[i])))
-                    drawLine(color.copy(alpha = 0.28f), Offset(x1, y1), Offset(x2, y2), 4.2f, StrokeCap.Round)
-                    drawLine(color, Offset(x1, y1), Offset(x2, y2), 1.55f, StrokeCap.Round)
-                }
-                drawLine(Color(0x66FFFFFF), Offset(size.width / 2f, 0f), Offset(size.width / 2f, size.height), 1f)
-            }
-        }
-        Canvas(Modifier.fillMaxWidth().weight(1.0f)) {
-            drawRect(Color(0xFF020814))
-            markerX(size.width)?.let { x ->
-                drawLine(Color(0x3330D158), Offset(x, 0f), Offset(x, size.height), 7f)
-                drawLine(Color(0xFF30D158), Offset(x, 0f), Offset(x, size.height), 2f)
-                drawCircle(Color(0xFF30D158), 4.5f, Offset(x, 5f))
-            }
-            image?.let { bmp ->
-                drawImage(bmp.asImageBitmap(), IntOffset.Zero, IntSize(475, WATERFALL_ROWS), dstSize = IntSize(size.width.toInt(), size.height.toInt()))
-            }
-            for (i in 1..9) {
-                val x = size.width * i / 10f
-                drawLine(Color(0x3A1E8BC0), Offset(x, 0f), Offset(x, size.height), 1f)
-            }
-            for (i in 1..5) {
-                val y = size.height * i / 6f
-                drawLine(Color(0x221E8BC0), Offset(0f, y), Offset(size.width, y), 1f)
-            }
-            drawLine(Color(0xAAE8F8FF), Offset(size.width / 2f, 0f), Offset(size.width / 2f, size.height), 1f)
-        }
             }
         }
         if (showLabels) {
+            val range by remember {
+                derivedStateOf { picture?.frame?.let { it.startMhz to it.endMhz } }
+            }
+            val labels = remember(range) {
+                range?.let { (start, end) -> "%.6f".format(start) to "%.6f".format(end) }
+            }
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                uk.hamdigital.ui.Text(f?.startMhz?.let { "%.6f".format(it) } ?: "—", color = Pal.Muted, fontSize = 9.sp)
-                uk.hamdigital.ui.Text(f?.endMhz?.let { "%.6f".format(it) } ?: "—", color = Pal.Muted, fontSize = 9.sp)
+                Text(labels?.first ?: "—", color = Pal.Muted, fontSize = 9.sp)
+                Text(labels?.second ?: "—", color = Pal.Muted, fontSize = 9.sp)
             }
         }
     }

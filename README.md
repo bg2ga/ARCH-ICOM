@@ -1,34 +1,23 @@
-# ARCH ICOM高级版
+# ARCH-ICOM 海能达版
 
-ARCH ICOM高级版是原 ARCH-705 标准版 `2.5.0` 的原地升级产品。应用继续使用：
-
-- Application ID：`cn.arch.ic705remote`
-- 原 ARCH 签名证书：`f442665a4a9c89c36ba8027aaa85063e839932a2d5dd47e90d0d69c911d52a97`
-- 原 OTA 清单：`https://hljrsa.cn:50113/releases/ota/ic705-remote-version.json`
-
-因此原 ARCH-705 用户可保留本机已保存的地址、账号、密码、频道和设置。
+ARCH-ICOM 是用于远程操作 ICOM 业余电台的 Android 应用，支持海能达终端的实体按键、音频和后台连接。PDC690 的旋钮、顶屏、接收指示及 HYT-P60 的侧键和息屏设置见[海能达终端使用指南](docs/Hytera.md)。
 
 ## 功能
 
-- 标准 IC-705 直连：UDP 50001/50002/50003、CI-V、音频、频谱、S 表、PTT、频率、12 个标准模式和常用控制。
-- ARCH ICOM 多机型能力：IC-705、IC-7300MK2、IC-9700 直连；IC-7300 原版通过用户自有 RS-BA1 Server PC 网关。
-- IC-9700 双 VFO、Main/Sub、频谱源、双接收和特殊功能矩阵。
-- 多电台档案、自动连接、日志、频道、后台驻留、悬浮 PTT 和 OTA。
-- 不包含手机端 SDR/DSP 数字语音或数据模式解码器；不包含 DSD-neo、mbelib、libsndfile、`libhamdigital`、`libhamrade`、`src/main/cpp` 或 `src/main/jniLibs`。
+- IC-705、IC-7300MK2 和 IC-9700 等机型可通过网络直连。IC-7300 等 USB 机型可通过 RS-BA1 Server 网关接入。
+- 支持 CI-V 控制、收发音频、频谱、仪表、频率和工作模式。默认使用 UDP 50001、50002 和 50003 端口。
+- IC-9700 支持双 VFO、主副接收机、双接收和频谱源选择。
+- 首页“MEM”统一显示本机频道和从 IC-705、IC-9700 读取的记忆频道。可按来源、记忆组或波段筛选，按编号、名称或频率搜索和排序。电台记忆只读，保存和删除只影响本机频道。
+- IC-705 连接时只复查已知频道。点选分组可读取该组的 100 个位置，查找其他组的新频道时可手动启动全量扫描。
+- 选台后，屏幕加减键和 PDC690 旋钮按当前列表顺序切换可用频道。轻点首页频道编号可返回频率调谐。P60 保留原厂旋钮行为。
+- 电台档案、频道、通联日志和设置保存在设备上。
+- 支持自动连接、后台收听、实体和悬浮 PTT。可分别关闭频谱和屏幕 PTT。
+- 应用内置 Tailscale，首次安装时默认关闭。在连接页启用后，内置节点仅承载电台连接，不占用 Android 系统 VPN。
 
-## 版本
+## 安装与更新
 
-- 当前版本：`1.0.4-HYTERA / versionCode 5`
-- APK：由 96 构建服务器生成
-
-## 构建
-
-只在 96 的 Android Builder 容器中构建：
-
-```bash
-build-advanced.sh
-```
+海能达版的应用 ID 为 `cn.arch.icom.hytera`。在设置中选择“检查更新”即可获取新版本。使用同一签名的安装包升级可保留电台档案、本机频道和设置。编译环境与打包步骤见[构建说明](BUILD-INSTRUCTIONS.md)。
 
 ## 许可
 
-GNU GPL v3.0。第三方组件和许可证见 `THIRD_PARTY_NOTICES.md`。
+本项目使用 [GNU GPL v3.0](LICENSE) 许可。第三方组件及许可证见[第三方声明](THIRD_PARTY_NOTICES.md)。

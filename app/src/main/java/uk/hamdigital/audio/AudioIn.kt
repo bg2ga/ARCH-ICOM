@@ -14,6 +14,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import uk.hamdigital.core.AudioChoice
 import kotlin.math.abs
 
@@ -29,6 +30,8 @@ object AudioIn {
     private var lastCapture: CaptureRequest? = null
     private var backgroundPaused = false
     @Volatile var running = false; private set        // capturing
+    @Volatile var lastNetworkSignalMs = -1L; private set
+    @Volatile internal var lastNetworkFrameMs = -1L; private set
     @Volatile var level = 0f; private set             // input peak, 0..1 of full scale (fast up, slow down)
     @Volatile var sourceName = ""; private set        // where the audio is from, for the page's status line
     @Volatile var wifi = false; private set           // the audio comes over the WiFi link (it may be down for a while: RxStatus says so)
@@ -36,7 +39,13 @@ object AudioIn {
     private var thread: Thread? = null
     @Volatile private var activeRecord: AudioRecord? = null
     private var activeStop = AtomicBoolean(false)
-    @Volatile var owner: Any? = null; private set     // the page that started it (only it stops it)
+    private val captureOwner = MutableStateFlow<Any?>(null)
+    internal val ownership = captureOwner.asStateFlow()
+    @Volatile var owner: Any? = null                  // the page or service that started it (only it stops it)
+        private set(value) {
+            field = value
+            captureOwner.value = value
+        }
     val captureError = MutableStateFlow<String?>(null)
 
     fun allowed(ctx: Context) = ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -179,6 +188,8 @@ object AudioIn {
         thread = null
         owner = null
         level = 0f
+        lastNetworkSignalMs = -1L
+        lastNetworkFrameMs = -1L
         return true
     }
 
@@ -206,6 +217,9 @@ object AudioIn {
             var peak = 0
             for (i in 0 until n) { val v = abs(s[i].toInt()); if (v > peak) peak = v }
             val l = peak / 32768f
+            // Remember the actual frame, independent of the UI meter's decaying peak.
+            lastNetworkFrameMs = android.os.SystemClock.elapsedRealtime()
+            if (peak >= 64 && !uk.hamdigital.rig.Ic705.muteNetworkPlayback()) lastNetworkSignalMs = lastNetworkFrameMs
             level = if (l > level) l else level * 0.95f
             while (netPos < n) {
                 val i = netPos.toInt()

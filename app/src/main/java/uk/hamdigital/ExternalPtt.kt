@@ -1,5 +1,6 @@
 package uk.hamdigital
 
+import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -11,11 +12,17 @@ import android.os.Parcelable
 import android.util.Log
 import android.view.KeyEvent
 import kotlinx.coroutines.flow.MutableStateFlow
+import uk.hamdigital.audio.Transmitter
 import uk.hamdigital.audio.VoiceTx
+import uk.hamdigital.core.PttLock
 import uk.hamdigital.core.Settings
+import uk.hamdigital.hytera.P60Actions
+import uk.hamdigital.rig.Ic705
+import uk.hamdigital.rig.IcomNet
+import uk.hamdigital.rig.RigState
 
 object ExternalPtt {
-    private enum class Source { NONE, KEY, BROADCAST }
+    private enum class Source { NONE, KEY, BROADCAST, P60 }
 
     data class Probe(val keyCode: Int, val name: String, val action: Int, val source: String, val atMs: Long)
 
@@ -32,28 +39,68 @@ object ExternalPtt {
     @Volatile private var ownedSource = Source.NONE
     @Volatile private var hardwareUnlockedPtt = false
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val broadcastReleaseTimeout = Runnable {
-        stop("厂商广播未收到松开事件，已自动停止发射")
-    }
-    private val platformReleaseTimeout = Runnable {
-        Log.w("ExternalPtt", "PDC PTT 松开事件丢失，执行安全停止")
-        // Force the radio OFF first: this must not wait for a stuck callback lock.
-        appContext?.let { runCatching { uk.hamdigital.rig.IcomNet.forceUnkey() } }
-        stop("PDC PTT 松开事件丢失，已安全停止")
-    }
-    private const val BROADCAST_RELEASE_TIMEOUT_MS = 15_000L
-    private const val PLATFORM_RELEASE_TIMEOUT_MS = 15_000L
+    private var feedback: PttFeedback? = null
+    private var displayedSession = 0L
+    @Volatile private var releaseTimeout: Runnable? = null
+    private const val RELEASE_TIMEOUT_MS = 15_000L
 
     @Synchronized
     fun configure(ctx: Context, value: Settings) {
         appContext = ctx.applicationContext
         settings = value
-        if (!value.externalPttEnabled && isActive()) {
+        if (ownedSource == Source.P60 && (!acceptsVendorBroadcast() || !canUseBackground(value))) {
+            stop("P60 实体键已关闭")
+        } else if (!value.externalPttEnabled && isActive()) {
             stop("外部 PTT 已关闭，发射已停止")
         }
     }
 
-    fun setForeground(value: Boolean) { foreground = value }
+    // Install before loading preferences, without making start() think the app is ready.
+    internal fun installFeedback(app: Application) {
+        feedback = PttFeedback(app)
+    }
+
+    fun setForeground(value: Boolean) {
+        foreground = value
+        if (value) mainHandler.post { feedback?.resume() }
+    }
+
+    private fun reject(reason: String): Boolean {
+        status.value = reason
+        val hasSession = IcomNet.hasActiveTarget() || Ic705.state.value.link == RigState.Link.CONNECTED
+        if (PttNotice.relevant(foreground, settings.externalPttEnabled, hasSession)) {
+            mainHandler.post { feedback?.reject(reason) }
+        }
+        return false
+    }
+
+    internal fun notifyDisabledKey() {
+        if (foreground && !settings.externalPttEnabled) reject("实体键 PTT 已关闭，请查看设置 → 音频与发射")
+    }
+
+    internal fun notifyVoiceStarted(token: Long) {
+        if (ownedSession != token) return
+        // Keep vendor display calls off the audio worker and out of the key callback lock.
+        mainHandler.post {
+            synchronized(this) {
+                if (ownedSession != token || !VoiceTx.owns(token) || !Transmitter.on.value) return@post
+                status.value = "外部 PTT 正在发射"
+            }
+            displayedSession = token
+            appContext?.let { runCatching { uk.hamdigital.hytera.HyteraPdc760Bridge.noteActivityPttDown(it) } }
+        }
+    }
+
+    @Synchronized
+    internal fun notifyVoiceFailure(token: Long, reason: String) {
+        if (ownedSession != token || !VoiceTx.owns(token)) return
+        // The capture worker stops this session after the callback returns.
+        clearOwnership()
+        reject(reason)
+    }
+
+    internal fun acceptsVendorBroadcast() = settings.externalPttEnabled && settings.externalPttBroadcastEnabled
+    internal fun physicalKeysEnabled() = settings.externalPttEnabled
 
     fun isActive(): Boolean {
         val token = ownedSession
@@ -61,7 +108,7 @@ object ExternalPtt {
     }
 
     fun canContinueInBackground(): Boolean =
-        isActive() && ownedSource == Source.KEY && settings.externalPttEnabled &&
+        isActive() && (ownedSource == Source.KEY || ownedSource == Source.P60) && settings.externalPttEnabled &&
             (settings.externalPttBackground || ExternalPttBroadcasts.isHyteraPlatform())
 
     private fun otherSourceActive(): Boolean = VoiceTx.active.value && !isActive()
@@ -74,90 +121,117 @@ object ExternalPtt {
         if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) return false
         lastProbe.value = Probe(code, KeyEvent.keyCodeToString(code), action, source, System.currentTimeMillis())
         val configured = settings
-        if (!configured.externalPttEnabled) return false
         if (source == "a11y" && !configured.externalPttA11yFallback) return false
         val hyteraKey = ExternalPttBroadcasts.isHyteraPlatform() && ExternalPttBroadcasts.isHyteraPttKey(code)
-        val ptt = if (hyteraKey) code else configured.externalPttKeyCode
+        val ptt = when {
+            hyteraKey -> code
+            ExternalPttBroadcasts.isP60() -> P60Actions.customKey(configured.externalPttKeyCode, configured.externalPttKeyName)
+            else -> configured.externalPttKeyCode
+        }
         val release = configured.externalPttReleaseKeyCode
         if (!hyteraKey && (ptt <= 0 || (code != ptt && code != release))) return false
-        if (!canUseBackground(configured)) return true
+        val initialDown = action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && code != release
+        if (!configured.externalPttEnabled) {
+            if (initialDown) notifyDisabledKey()
+            return false
+        }
+        if (ownedSource == Source.P60 || ownedSource == Source.BROADCAST) return true
+        if (!canUseBackground(configured)) {
+            if (initialDown) reject("后台实体键 PTT 已关闭")
+            return true
+        }
         val now = System.currentTimeMillis()
         if (code == lastHandledCode && action == lastHandledAction && now - lastHandledAt < 80L) return true
         lastHandledCode = code
         lastHandledAction = action
         lastHandledAt = now
         if (action == KeyEvent.ACTION_DOWN && event.repeatCount > 0) return true
+        if (ExternalPttBroadcasts.isPdc690() && code == 284) {
+            uk.hamdigital.hytera.Pdc690Keys.submit(action == KeyEvent.ACTION_DOWN)
+            return true
+        }
         if (code == release) {
-            if (action == KeyEvent.ACTION_DOWN) stop("松开键")
+            if (action == KeyEvent.ACTION_DOWN && ownedSource == Source.KEY) stop("松开键")
             return true
         }
         if (configured.externalPttKeyMode == "toggle") {
             if (action == KeyEvent.ACTION_DOWN) {
                 if (isActive()) stop("切换键")
-                else if (otherSourceActive()) status.value = "其他发射源正在工作"
+                else if (otherSourceActive()) reject("其他发射源正在工作")
                 else start(configured, Source.KEY)
             }
         } else if (action == KeyEvent.ACTION_DOWN) {
             start(configured, Source.KEY)
-        } else if (action == KeyEvent.ACTION_UP && release <= 0) {
+        } else if (action == KeyEvent.ACTION_UP && release <= 0 && ownedSource == Source.KEY) {
             stop("按键松开")
         }
         return true
     }
 
     @Synchronized
-    fun handlePlatformPtt(down: Boolean): Boolean {
+    internal fun handleP60Key(down: Boolean) {
+        if (down) {
+            if (!acceptsVendorBroadcast()) {
+                if (!settings.externalPttEnabled) notifyDisabledKey()
+                else if (foreground) reject("P60 侧键已关闭，请查看设置 → 音频与发射")
+                return
+            }
+            if (!canUseBackground(settings)) {
+                reject("后台实体键 PTT 已关闭")
+                return
+            }
+            if (isActive()) return
+        } else if (ownedSource != Source.P60) return
+        lastProbe.value = Probe(142, "P60 PTT", if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP,
+            "系统侧键", System.currentTimeMillis())
+        if (down) handlePlatformPtt(true, p60 = true) else stop("P60 侧键已松开")
+    }
+
+    @Synchronized
+    fun handlePlatformPtt(down: Boolean): Boolean = handlePlatformPtt(down, p60 = false)
+
+    private fun handlePlatformPtt(down: Boolean, p60: Boolean): Boolean {
         val configured = settings
         if (!configured.externalPttEnabled) {
             Log.w("ExternalPtt", "PDC PTT 拒绝：外部 PTT 未启用")
+            if (down) notifyDisabledKey()
             return false
         }
-        if (!canUseBackground(configured)) {
+        if (down && !canUseBackground(configured)) {
             Log.w("ExternalPtt", "PDC PTT 拒绝：后台 PTT 未开启")
-            return false
+            return reject("后台实体键 PTT 已关闭")
         }
         if (down) {
             if (isActive()) {
-                armPlatformReleaseTimeout()
+                if (ownedSource == Source.KEY) armReleaseTimeout()
                 return true
             }
             if (otherSourceActive()) {
                 Log.w("ExternalPtt", "PDC PTT 拒绝：其他发射源正在工作")
-                status.value = "其他发射源正在工作"
-                return false
+                return reject("其他发射源正在工作")
             }
 
-            val wasLocked = uk.hamdigital.core.PttLock.locked.value
+            if (ownedSession != 0L) clearOwnership()
+            val wasLocked = PttLock.locked.value
             if (wasLocked) {
                 hardwareUnlockedPtt = true
-                uk.hamdigital.core.PttLock.unlock()
+                PttLock.unlock()
             }
-            val ok = start(configured, Source.KEY)
+            val ok = start(configured, if (p60) Source.P60 else Source.KEY)
             Log.i(
                 "ExternalPtt",
                 "PDC PTT DOWN ok=$ok wasLocked=$wasLocked " +
                     "licensed=${uk.hamdigital.core.TxControl.licensed} " +
-                    "callsign=${configured.callsign} reason=${VoiceTx.lastError.value}",
+                    "hasCallsign=${configured.callsign.isNotBlank()} reason=${VoiceTx.lastError.value}",
             )
-            if (ok) armPlatformReleaseTimeout()
-            if (!ok && hardwareUnlockedPtt) {
-                uk.hamdigital.core.PttLock.lock()
-                hardwareUnlockedPtt = false
-            }
+            if (ok) armReleaseTimeout() else restoreHardwareLock()
             return ok
         }
 
-        mainHandler.removeCallbacks(platformReleaseTimeout)
-        val wasActive = isActive()
+        if (ownedSource != Source.KEY) return true
         // Send OFF before any local audio cleanup that could block.
-        if (wasActive || hardwareUnlockedPtt) {
-            appContext?.let { runCatching { uk.hamdigital.rig.IcomNet.forceUnkey() } }
-        }
-        if (wasActive) stop("海能达 PTT 松开")
-        if (hardwareUnlockedPtt) {
-            uk.hamdigital.core.PttLock.lock()
-            hardwareUnlockedPtt = false
-        }
+        if (isActive()) runCatching { IcomNet.forceUnkeyIfOwned(ownedSession) }
+        stop("海能达 PTT 松开")
         return true
     }
 
@@ -175,6 +249,7 @@ object ExternalPtt {
         val configured = settings
         if (!configured.externalPttEnabled || !configured.externalPttBroadcastEnabled) {
             Log.w("ExternalPtt", "广播 PTT 拒绝：外部 PTT 或厂商广播未启用")
+            if (hyteraEvent == KeyEvent.ACTION_DOWN) notifyDisabledKey()
             return false
         }
         val hyteraPlatform = hyteraEvent != null || hyteraFallback
@@ -196,28 +271,29 @@ object ExternalPtt {
                 return true
             }
         }
+        if (ownedSource != Source.NONE && ownedSource != Source.BROADCAST) return true
         return when {
             type == ExternalPttBroadcasts.TOGGLE && event == KeyEvent.ACTION_DOWN -> {
-                if (otherSourceActive()) status.value = "其他发射源正在工作"
-                else if (!isActive() && start(configured, Source.BROADCAST)) armBroadcastReleaseTimeout()
+                if (otherSourceActive()) reject("其他发射源正在工作")
+                else if (!isActive() && start(configured, Source.BROADCAST)) armReleaseTimeout()
                 true
             }
             type == ExternalPttBroadcasts.TOGGLE && event == KeyEvent.ACTION_UP -> {
-                stop("厂商广播松开")
+                if (ownedSource == Source.BROADCAST) stop("厂商广播松开")
                 true
             }
             type == ExternalPttBroadcasts.TOGGLE -> {
                 if (isActive()) stop("厂商广播切换")
-                else if (otherSourceActive()) status.value = "其他发射源正在工作"
-                else if (start(configured, Source.BROADCAST)) armBroadcastReleaseTimeout()
+                else if (otherSourceActive()) reject("其他发射源正在工作")
+                else if (start(configured, Source.BROADCAST)) armReleaseTimeout()
                 true
             }
             type == ExternalPttBroadcasts.DOWN -> {
-                if (start(configured, Source.BROADCAST)) armBroadcastReleaseTimeout()
+                if (start(configured, Source.BROADCAST)) armReleaseTimeout()
                 true
             }
             type == ExternalPttBroadcasts.UP -> {
-                stop("厂商广播松开")
+                if (ownedSource == Source.BROADCAST) stop("厂商广播松开")
                 true
             }
             else -> false
@@ -227,50 +303,82 @@ object ExternalPtt {
     @Synchronized
     fun stop(reason: String = "停止外部 PTT") {
         val token = ownedSession
-        val hadHardwareUnlock = hardwareUnlockedPtt
+        val p60 = ownedSource == Source.P60
+        clearOwnership()
+        // Match both owner and recording token. A delayed P60 release must
+        // never unkey a different voice or data session after a reconnect.
+        if (p60 && token > 0L) Transmitter.stopStream("VOICE", token)
+        VoiceTx.stopOwned(token)
+        status.value = reason
+    }
+
+    private fun restoreHardwareLock() {
+        // Restore the previous UI lock without issuing a global stop against a different owner.
+        if (hardwareUnlockedPtt) PttLock.locked.value = true
+        hardwareUnlockedPtt = false
+    }
+
+    private fun clearOwnership() {
+        val token = ownedSession
         ownedSession = 0L
         ownedSource = Source.NONE
-        mainHandler.removeCallbacks(broadcastReleaseTimeout)
-        mainHandler.removeCallbacks(platformReleaseTimeout)
-        VoiceTx.stopOwned(token)
-        appContext?.let { runCatching { uk.hamdigital.hytera.HyteraPdc760Bridge.noteActivityPttUp(it) } }
-        if (hadHardwareUnlock) {
-            uk.hamdigital.core.PttLock.lock()
-            hardwareUnlockedPtt = false
+        releaseTimeout?.let(mainHandler::removeCallbacks)
+        releaseTimeout = null
+        restoreHardwareLock()
+        if (token > 0L) mainHandler.post {
+            if (displayedSession != token) return@post
+            displayedSession = 0L
+            appContext?.let { runCatching { uk.hamdigital.hytera.HyteraPdc760Bridge.noteActivityPttUp(it) } }
         }
-        status.value = reason
     }
 
     @Synchronized
     private fun start(configured: Settings, source: Source): Boolean {
         if (VoiceTx.active.value) {
-            if (otherSourceActive()) status.value = "其他发射源正在工作"
+            if (otherSourceActive()) reject("其他发射源正在工作")
             return false
         }
-        val ctx = appContext ?: return false
+        if (ownedSession != 0L) clearOwnership()
+        val ctx = appContext ?: return reject("正在读取设置，请稍后重新按键")
         val audioMode = ctx.getSystemService(AudioManager::class.java)?.mode ?: AudioManager.MODE_NORMAL
         if (audioMode == AudioManager.MODE_IN_CALL) {
-            status.value = "电话通话中禁止发射"
-            return false
+            return reject("电话通话中禁止发射")
         }
-        val ok = VoiceTx.start(ctx, configured)
-        if (ok) runCatching { uk.hamdigital.hytera.HyteraPdc760Bridge.noteActivityPttDown(ctx) }
-        ownedSession = if (ok) VoiceTx.currentSession() else 0L
-        ownedSource = if (ok) source else Source.NONE
-        status.value = if (ok) "外部 PTT 正在发射" else VoiceTx.lastError.value.ifBlank { "外部 PTT 启动失败" }
-        return ok
+        val ok = VoiceTx.start(ctx, configured) { token ->
+            ownedSource = source
+            ownedSession = token
+        }
+        if (!ok) return reject(VoiceTx.lastError.value.ifBlank { "外部 PTT 启动失败" })
+        mainHandler.post { feedback?.clear() }
+        status.value = "外部 PTT 已按下"
+        return true
     }
 
-    @Synchronized
-    private fun armBroadcastReleaseTimeout() {
-        mainHandler.removeCallbacks(broadcastReleaseTimeout)
-        mainHandler.postDelayed(broadcastReleaseTimeout, BROADCAST_RELEASE_TIMEOUT_MS)
-    }
+    private fun armReleaseTimeout() {
+        val token = ownedSession
+        val source = ownedSource
+        val reason = when (source) {
+            Source.KEY -> "PDC PTT 松开事件丢失，已安全停止"
+            Source.P60 -> "P60 未收到松开事件，已停止发射"
+            Source.BROADCAST -> "厂商广播未收到松开事件，已自动停止发射"
+            Source.NONE -> return
+        }
+        releaseTimeout?.let(mainHandler::removeCallbacks)
+        val timeout = object : Runnable {
+            private fun current() = releaseTimeout === this && ownedSession == token && ownedSource == source
 
-    @Synchronized
-    private fun armPlatformReleaseTimeout() {
-        mainHandler.removeCallbacks(platformReleaseTimeout)
-        mainHandler.postDelayed(platformReleaseTimeout, PLATFORM_RELEASE_TIMEOUT_MS)
+            override fun run() {
+                // A stuck platform callback must not delay the emergency release.
+                if (source == Source.KEY && current() && VoiceTx.owns(token)) {
+                    runCatching { IcomNet.forceUnkeyIfOwned(token) }
+                }
+                synchronized(this@ExternalPtt) {
+                    if (current()) stop(reason)
+                }
+            }
+        }
+        releaseTimeout = timeout
+        mainHandler.postDelayed(timeout, RELEASE_TIMEOUT_MS)
     }
 
     private fun canUseBackground(configured: Settings): Boolean =

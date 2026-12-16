@@ -1,7 +1,13 @@
 package uk.hamdigital.rig
 
+import uk.hamdigital.core.RigModel
+import uk.hamdigital.core.RigModels
+
 /** Pure CI-V and meter conversions, kept separate so they can be tested without a radio. */
 internal object Ic705Codec {
+    fun dtcsPolarity(txInvert: Boolean, rxInvert: Boolean): Int =
+        (if (txInvert) 0x10 else 0) or (if (rxInvert) 0x01 else 0)
+
     fun levelBcd(value: Int): IntArray {
         val n = value.coerceIn(0, 255)
         return intArrayOf(n / 100, ((n % 100 / 10) shl 4) or (n % 10))
@@ -25,12 +31,17 @@ internal object Ic705Codec {
         }
     }
 
-    fun normalizedOffsetHz(hz: Long): Long {
-        val bounded = hz.coerceIn(0L, 9_999_900L)
+    // The IC-9700 uses all six BCD digits of the offset on the 23 cm band.
+    fun offsetLimitHz(model: RigModel, targetHz: Long): Long =
+        if (model.id == RigModels.IC9700.id && targetHz in RigModels.IC9700.receivedRanges[2]) 99_999_900L else 9_999_900L
+
+    fun normalizedOffsetHz(hz: Long, model: RigModel = RigModels.IC705, targetHz: Long = 0L): Long {
+        val bounded = hz.coerceIn(0L, offsetLimitHz(model, targetHz))
         return ((bounded + 50L) / 100L) * 100L
     }
 
-    fun repeaterOffsetBcd(hz: Long): IntArray = frequencyBcd(normalizedOffsetHz(hz)).copyOfRange(1, 4)
+    fun repeaterOffsetBcd(hz: Long, model: RigModel = RigModels.IC705, targetHz: Long = 0L): IntArray =
+        frequencyBcd(normalizedOffsetHz(hz, model, targetHz)).copyOfRange(1, 4)
 
     fun offsetValue(data: List<Int>, at: Int = 0): Long {
         if (data.size < at + 3) return 0L

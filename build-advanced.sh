@@ -41,6 +41,13 @@ with zipfile.ZipFile(apk) as z:
     if forbidden:
         print('FORBIDDEN=' + ','.join(forbidden))
         raise SystemExit(2)
+    for abi in ('arm64-v8a', 'armeabi-v7a'):
+        path = f'lib/{abi}/libarchts.so'
+        if path not in names or not z.getinfo(path).file_size:
+            raise SystemExit(f'Missing Tailscale library: {path}')
+    notices = z.read('assets/TSNET_NOTICES.txt')
+    if b'=== Go runtime ===' not in notices or b'=== tailscale.com@' not in notices:
+        raise SystemExit('Incomplete Tailscale license notices')
 print('APK_BYTES=' + str(os.path.getsize(apk)))
 print('FORBIDDEN=NONE')
 PY
@@ -49,7 +56,7 @@ TEST_HASH=$(find app/build/test-results/testDebugUnitTest -name 'TEST-*.xml' -pr
 LINT_HASH=$(sha256sum app/build/reports/lint-results-debug.html | cut -d' ' -f1)
 NOTES_HASH=$(sha256sum "release-notes-$VERSION_NAME.md" | cut -d' ' -f1)
 SOURCE_TGZ="/artifacts/ARCH-ICOM-Hytera-source-$VERSION_NAME.tar.gz"
-tar --exclude=build --exclude=app/build -czf "$SOURCE_TGZ" app/src app/build.gradle.kts gradle tools build.gradle.kts settings.gradle.kts gradle.properties README.md LICENSE THIRD_PARTY_NOTICES.md "release-notes-$VERSION_NAME.md" build-advanced.sh
+tar --exclude=build --exclude=app/build -czf "$SOURCE_TGZ" app/src app/build.gradle.kts gradle tools build.gradle.kts settings.gradle.kts gradle.properties README.md BUILD-INSTRUCTIONS.md docs/Hytera.md LICENSE THIRD_PARTY_NOTICES.md "release-notes-$VERSION_NAME.md" build-advanced.sh
 SOURCE_TAR_HASH=$(sha256sum "$SOURCE_TGZ" | cut -d' ' -f1)
 APK_HASH=$(sha256sum "$APK" | cut -d' ' -f1)
 cat > "/artifacts/ARCH-ICOM-Hytera-$VERSION_NAME-build-manifest.json" <<EOF

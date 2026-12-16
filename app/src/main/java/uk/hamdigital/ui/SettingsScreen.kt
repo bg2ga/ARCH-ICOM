@@ -65,6 +65,7 @@ import uk.hamdigital.core.applyTo
 import uk.hamdigital.rig.Ic705
 import uk.hamdigital.rig.IcomNet
 import uk.hamdigital.rig.RigState
+import uk.hamdigital.audio.VoiceTx
 
 private val LOCATOR = Regex("^[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?$")
 private const val CONNECTION = "connection"
@@ -261,7 +262,7 @@ fun SettingsScreen(vm: MainViewModel) {
     }
     ModeFrame(title, { if (section == null) vm.back() else section = null }) {
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 22.dp),
+            Modifier.fillMaxSize().verticalScroll(key(section) { rememberScrollState() }).padding(bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             if (section == null) {
@@ -272,7 +273,8 @@ fun SettingsScreen(vm: MainViewModel) {
                     address = address,
                     modelName = RigModels.displayName(s.rigModel),
                     floatingPtt = s.floatingPtt,
-                    refreshFps = s.scopeRefreshFps,
+                    refreshFps = s.scopeRefreshFps.takeIf { s.scopeEnabled },
+                    showInlinePtt = s.showInlinePtt,
                     logCount = logs.size,
                     onSection = { section = it },
                     onLog = { vm.show(Screen.Log) },
@@ -331,7 +333,7 @@ fun SettingsScreen(vm: MainViewModel) {
                     },
                     onSaveProfile = { profileName = address.ifBlank { "电台" }; saveName = true },
                     onConnect = {
-                        if (pendingGeneration > 0L || IcomNet.hasActiveTarget()) {
+                        if (pendingGeneration > 0L || IcomNet.routeUse.value != IcomNet.RouteUse.IDLE) {
                             profileError = "已有电台连接任务正在进行，请等待完成或先断开。"
                             return@ConnectionSection
                         }
@@ -363,12 +365,8 @@ fun SettingsScreen(vm: MainViewModel) {
                         pendingProfile = null
                         pendingGeneration = 0L
                         IcomNet.suppressAutoLogin()
-                        uk.hamdigital.core.PttLock.lock()
-                        IcomNet.disconnect {
-                            RadioService.stop(ctx)
-                            ArchOverlayService.stop(ctx)
-                            vm.updateSettings { it.copy(audio = AudioChoice.WIFI, backgroundKeepAlive = false, backgroundAudio = false, floatingPtt = false) }
-                        }
+                        // Changing the route must not clear saved credentials or background preferences.
+                        IcomNet.disconnect()
                     },
                 )
                 STATION -> StationSection(call, loc, onCall = {
@@ -397,7 +395,8 @@ private fun SettingsHome(
     address: String,
     modelName: String,
     floatingPtt: Boolean,
-    refreshFps: Int,
+    refreshFps: Int?,
+    showInlinePtt: Boolean,
     logCount: Int,
     onSection: (String) -> Unit,
     onLog: () -> Unit,
@@ -408,10 +407,11 @@ private fun SettingsHome(
         uk.hamdigital.ui.Text(if (connected) "电台已连接 · " + address else "电台未连接 · " + address.ifBlank { "尚未保存地址" }, color = if (connected) Pal.Green else Pal.Muted, fontSize = 12.sp)
     }
     GroupTitle("电台与操作")
-    SettingsRow(Icons.Filled.Wifi, "电台连接", address.ifBlank { "IP、账号、端口与电台档案" }, Pal.Cyan) { onSection(CONNECTION) }
+    SettingsRow(Icons.Filled.Wifi, "电台连接", "内置 Tailscale · 电台档案与端口", Pal.Cyan) { onSection(CONNECTION) }
     SettingsRow(Icons.Filled.Person, "我的台站", callsign.ifBlank { "呼号与网格" }, Pal.Amber) { onSection(STATION) }
-    SettingsRow(Icons.AutoMirrored.Filled.VolumeUp, "音频与发射", "电台网络直连 · 悬浮PTT " + if (floatingPtt) "开" else "关", Color(0xFF70D4B4)) { onSection(AUDIO) }
-    SettingsRow(Icons.Filled.Palette, "显示与频谱", "刷新率 $refreshFps FPS", Color(0xFF65AFFF)) { onSection(DISPLAY) }
+    SettingsRow(Icons.AutoMirrored.Filled.VolumeUp, "音频与发射", "音频输出 · 悬浮 PTT " + if (floatingPtt) "开" else "关", Color(0xFF70D4B4)) { onSection(AUDIO) }
+    val scopeLabel = refreshFps?.let { "频谱 $it FPS" } ?: "频谱关"
+    SettingsRow(Icons.Filled.Palette, "显示与频谱", "$scopeLabel · 屏幕 PTT " + if (showInlinePtt) "开" else "关", Color(0xFF65AFFF)) { onSection(DISPLAY) }
     SettingsRow(Icons.Filled.Memory, "机型与固件", modelName + " · 自动识别/手动选择", Pal.Cyan) { onSection(FIRMWARE) }
     GroupTitle("记录与帮助")
     SettingsRow(Icons.AutoMirrored.Filled.ListAlt, "通联日志记录", "$logCount 条通联", Pal.Green, onLog)
@@ -434,6 +434,14 @@ private fun ConnectionSection(
     onUseProfile: (RadioProfile) -> Unit, onRenameProfile: (RadioProfile) -> Unit, onDeleteProfile: (RadioProfile) -> Unit, onSaveProfile: () -> Unit,
     onConnect: () -> Unit, onDisconnect: () -> Unit,
 ) {
+    var changing by remember { mutableStateOf(false) }
+    val route by IcomNet.routeUse.collectAsStateWithLifecycle()
+    GroupTitle("连接方式")
+    ArchCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            TailnetSection(false, changing, { changing = it }, onDisconnect)
+        }
+    }
     GroupTitle("已保存的电台")
     ToggleRow("开机自动连接", "启动 APP 后自动连接上次使用的电台；关闭后仍保留地址、账户和密码", s.autoConnect, onAutoConnect)
     if (profiles.isEmpty()) uk.hamdigital.ui.Text("还没有保存电台。填写下方资料后点“保存为档案”。", color = Pal.Muted, fontSize = 12.sp)
@@ -486,8 +494,8 @@ private fun ConnectionSection(
         CompactField(password, onPassword, "密码", Modifier.weight(1f), password = true)
     }
     Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        Button(onConnect, Modifier.weight(1f).height(42.dp)) { uk.hamdigital.ui.Text("登录并开机") }
-        OutlinedButton(onDisconnect, Modifier.weight(1f).height(42.dp)) { uk.hamdigital.ui.Text("断开") }
+        Button(onConnect, Modifier.weight(1f).height(42.dp), enabled = !changing && route == IcomNet.RouteUse.IDLE) { uk.hamdigital.ui.Text("登录并开机") }
+        OutlinedButton(onDisconnect, Modifier.weight(1f).height(42.dp), enabled = !changing && route == IcomNet.RouteUse.ACTIVE) { uk.hamdigital.ui.Text("断开") }
     }
     uk.hamdigital.ui.Text(net.ifBlank { if (connected) "已连接" else "未连接" }, color = if (connected) Pal.Green else Pal.Muted, fontSize = 11.sp)
     uk.hamdigital.ui.Text("外网使用请通过 WireGuard 或 Tailscale，不要直接暴露 UDP 50001–50003。", color = Pal.Amber, fontSize = 10.sp, lineHeight = 15.sp)
@@ -507,10 +515,11 @@ private fun AudioSection(vm: MainViewModel, s: uk.hamdigital.core.Settings) {
     ToggleRow("后台常驻", "息屏或切到其他应用时保持电台连接；会持有低功耗锁，耗电略增", s.backgroundKeepAlive) { enabled ->
         vm.updateSettings {
             if (enabled) it.copy(backgroundKeepAlive = true)
-            else it.copy(backgroundKeepAlive = false, backgroundAudio = false, floatingPtt = false)
+            else it.copy(backgroundKeepAlive = false, backgroundAudio = false, floatingPtt = false,
+                externalPttBackground = it.externalPttBackground && !uk.hamdigital.ExternalPttBroadcasts.isP60())
         }
         if (enabled) RadioService.start(ctx) else {
-            RadioService.stop(ctx)
+            if (!uk.hamdigital.ExternalPttBroadcasts.isP60()) RadioService.stop(ctx)
             ArchOverlayService.stop(ctx)
             ArchFloatingPttService.refresh(ctx)
         }
@@ -565,20 +574,66 @@ private fun AudioSection(vm: MainViewModel, s: uk.hamdigital.core.Settings) {
     var txLevel by remember(s.txLevel) { mutableFloatStateOf(s.txLevel.toFloat()) }
     uk.hamdigital.ui.Text("发射音频电平 " + txLevel.toInt() + "%", color = Pal.Text, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
     Slider(txLevel, { txLevel = it }, valueRange = 0f..100f, onValueChangeFinished = { vm.updateSettings { it.copy(txLevel = txLevel.toInt()) } })
+    VoiceInputSummary(vm, s)
     OutlinedButton({ vm.updateSettings { it.copy(txOk = false) }; uk.hamdigital.core.TxControl.licensed = false }, Modifier.fillMaxWidth()) { uk.hamdigital.ui.Text("重新显示发射许可提示") }
 }
 
 @Composable
+private fun VoiceInputSummary(vm: MainViewModel, s: uk.hamdigital.core.Settings) {
+    val status by IcomNet.voiceStatus.collectAsStateWithLifecycle()
+    val info = status ?: return
+    val rig by Ic705.state.collectAsStateWithLifecycle()
+    val input by VoiceTx.inputPeak.collectAsStateWithLifecycle()
+    val output by VoiceTx.outputPeak.collectAsStateWithLifecycle()
+    val sampled by VoiceTx.hasSamples.collectAsStateWithLifecycle()
+    val active by VoiceTx.active.collectAsStateWithLifecycle()
+    var boost by remember(s.voiceBoostDb) { mutableFloatStateOf(s.voiceBoostDb.toFloat()) }
+    Text("网络语音增益  +${kotlin.math.round(boost).toInt()} dB", color = Pal.Text, fontSize = 12.sp)
+    Slider(boost, { boost = it }, valueRange = 0f..18f, steps = 5, enabled = !active,
+        onValueChangeFinished = { vm.updateSettings { it.copy(voiceBoostDb = kotlin.math.round(boost).toInt()) } })
+    Text("仅用于直连语音。0 dB 关闭增益，调高时自动限制峰值。", color = Pal.Text2, fontSize = 12.sp)
+    val port = info.port
+    val mode = if (rig.data) "DATA MOD" else "DATA OFF MOD"
+    val source = info.source(rig.data)
+    val level = if (info.level < 0) "—" else "${(info.level * 100 + 127) / 255}%"
+    Text("电台输入 · $mode  ${port.sourceName(source)}", color = Pal.Text, fontSize = 13.sp)
+    Text("${port.label} MOD Level  $level", color = if (info.level == 0) Pal.Amber else Pal.Text2, fontSize = 13.sp)
+    val hint = when {
+        info.restoreKey >= 0 && !active -> {
+            val previous = if (info.restoreKey == port.data) "DATA MOD" else "DATA OFF MOD"
+            "尚未确认 $previous 已恢复到 ${port.sourceName(info.restoreValue)}，请核对电台输入。"
+        }
+        info.level == 0 -> "电台的网络调制电平为零，请在电台的 MOD Input 中调高。"
+        source < 0 -> "正在读取电台的调制输入。"
+        source == port.network -> "电台已选择网络语音输入。"
+        else -> "使用语音 PTT 时临时切换到 ${port.label}，松开后恢复原输入。"
+    }
+    Text(hint, color = Pal.Text2, fontSize = 12.sp)
+    if (sampled) {
+        fun peak(value: Int) = if (value == 0) "无信号" else "${(20 * kotlin.math.log10(value / 32768.0)).toInt()} dBFS"
+        val label = if (active) "当前峰值" else "上次峰值"
+        Text("$label · 麦克风 ${peak(input)} · 输出 ${peak(output)}", color = Pal.Text2, fontSize = 12.sp)
+    }
+}
+
+@Composable
 private fun DisplaySection(vm: MainViewModel, s: uk.hamdigital.core.Settings) {
+    GroupTitle("首页布局")
+    ToggleRow("显示频谱和瀑布图", "关闭后停止请求频谱数据，保留接收音频和仪表。", s.scopeEnabled) { enabled ->
+        vm.updateSettings { it.copy(scopeEnabled = enabled) }
+    }
+    val pttDefault = if (uk.hamdigital.ExternalPttBroadcasts.hasBuiltInPtt()) "本机有实体键，默认关闭。" else ""
+    ToggleRow("显示屏幕 PTT", pttDefault + "关闭后发射锁移至顶栏，实体键和悬浮 PTT 不受影响。", s.showInlinePtt) { enabled ->
+        vm.updateSettings { it.copy(showInlinePtt = enabled) }
+    }
+    if (!s.scopeEnabled) return
     GroupTitle("频谱刷新")
-    uk.hamdigital.ui.Text("网络较慢时降低刷新率，可减少卡顿与音频丢包。", color = Pal.Muted, fontSize = 11.sp)
+    uk.hamdigital.ui.Text("选择每秒最多绘制的帧数。降低帧率可减少绘制负担。", color = Pal.Muted, fontSize = 12.sp)
     Row(Modifier.fillMaxWidth().padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(30, 20, 15, 10, 5).forEach { fps ->
-            FilterChip(s.scopeRefreshFps == fps, { vm.updateSettings { it.copy(scopeRefreshFps = fps) } }, { uk.hamdigital.ui.Text("$fps FPS", fontSize = 11.sp) }, modifier = Modifier.weight(1f))
+            FilterChip(s.scopeRefreshFps == fps, { vm.updateSettings { it.copy(scopeRefreshFps = fps) } }, { uk.hamdigital.ui.Text("$fps", fontSize = 14.sp) }, modifier = Modifier.weight(1f))
         }
     }
-    GroupTitle("界面")
-    uk.hamdigital.ui.Text("主界面采用单页工作台布局；设置和日志从右上角进入。", color = Pal.Text2, fontSize = 12.sp, lineHeight = 17.sp)
 }
 
 @Composable

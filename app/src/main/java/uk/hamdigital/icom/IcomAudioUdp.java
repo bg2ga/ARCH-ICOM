@@ -1,6 +1,6 @@
 package uk.hamdigital.icom;
 /**
- * 处理ICom的音频流，继承至AudioUdp。
+ * Icom audio stream with ordered receive playback and PCM transmission.
  * @author BGY70Z
  * @date 2023-08-26
  */
@@ -32,9 +32,7 @@ public class IcomAudioUdp extends AudioUdp {
         if (audioData==null) return;
 
         short[] temp=new short[audioData.length];
-        //传递过来的音频是LPCM,32 float，12000Hz
-        //iCOM的音频格式是LPCM 16 Int，12000Hz
-        //要做一下浮点到16位int的转换
+        // Convert 12 kHz floating-point samples to signed 16-bit PCM.
         for (int i = 0; i < audioData.length; i++) {
             float x = audioData[i];
             if (x > 1.0)
@@ -64,33 +62,30 @@ public class IcomAudioUdp extends AudioUdp {
         public void run() {
             if (audioData==null) { icomAudioUdp.oneShotAudioActive = false; return; }
             try {
-            final int partialLen = IComPacketTypes.TX_BUFFER_SIZE * 2;//数据包的长度
-            //要转换一下到BYTE,小端模式
-
-            //byte[] data = new byte[audioData.length * 2 + partialLen * 4];//多出一点空声音放在前后各20ms*2共80ms
-            //先播放，是给出空的声音，for i 循环，做了一个判断，是给前面的空声音，for j循环，做得判断，是让后面发送空声音
+            final int partialLen = IComPacketTypes.TX_BUFFER_SIZE * 2; // Two bytes per sample.
+            // Send little-endian PCM with silence before and after the recording.
             byte[] audioPacket = new byte[partialLen];
-            for (int i = 0; i < (audioData.length / IComPacketTypes.TX_BUFFER_SIZE) + 8; i++) {//多出6个周期，前面3个，后面3个多
+            for (int i = 0; i < (audioData.length / IComPacketTypes.TX_BUFFER_SIZE) + 8; i++) {
                 if (!icomAudioUdp.isPttOn) break;
-                long now = System.currentTimeMillis() - 1;//获取当前时间
+                long now = System.currentTimeMillis() - 1;
 
                 icomAudioUdp.sendTrackedPacket(IComPacketTypes.AudioPacket.getTxAudioPacket(audioPacket
                         , (short) 0, icomAudioUdp.localId, icomAudioUdp.remoteId, icomAudioUdp.nextInnerSeq()));
                 icomAudioUdp.oneShotAudioPackets++;
 
                 Arrays.fill(audioPacket,(byte)0x00);
-                if (i>=3) {//让前两个空数据发送出去
+                if (i>=3) { // Prepare the next packet after the initial silence.
                     for (int j = 0; j < IComPacketTypes.TX_BUFFER_SIZE; j++) {
                         if ((i-3) * IComPacketTypes.TX_BUFFER_SIZE + j < audioData.length) {
                             System.arraycopy(IComPacketTypes.shortToBigEndian((short)
                                             (audioData[(i-3) * IComPacketTypes.TX_BUFFER_SIZE + j]
-                                                    * 1.0f))//乘以信号量的比率
+                                                    * 1.0f))
                                     , 0, audioPacket, j * 2, 2);
                         }
                     }
                 }
                 while (icomAudioUdp.isPttOn) {
-                    if (System.currentTimeMillis() - now >= 21) {//20毫秒一个周期
+                    if (System.currentTimeMillis() - now >= 21) { // Pace packets at 20 ms intervals.
                         break;
                     }
                 }
@@ -215,10 +210,14 @@ public class IcomAudioUdp extends AudioUdp {
     @Override
     public void onDataReceived(DatagramPacket packet, byte[] data) {
         super.onDataReceived(packet, data);
-        //接收到的是12000采样率的数据
+        // Preserve the negotiated sample rate when forwarding received PCM.
         if (!IComPacketTypes.AudioPacket.isAudioPacket(data)) return;
         byte[] audioData = IComPacketTypes.AudioPacket.getAudioData(data);
-        rxInOrder(IComPacketTypes.ControlPacket.getSeq(data) & 0xFFFF, audioData); // (HF Digital Modes: in order, gaps asked for again or filled)
+        // A receive callback can finish login. Never hold the transmit queue monitor
+        // while calling it, as disconnect releases that queue under the session lock.
+        synchronized (rxLock) {
+            rxInOrder(IComPacketTypes.ControlPacket.getSeq(data) & 0xFFFF, audioData);
+        }
     }
 
     // ---- HF Digital Modes: receive audio in sequence (ANDROID_CHANGES.txt) ----
@@ -236,7 +235,9 @@ public class IcomAudioUdp extends AudioUdp {
     public volatile long rxPackets, rxLost, rxRecovered, rxLate;  // counts: received, filled with silence, recovered by asking, too late (dropped)
     public volatile long lastAudioPacketMs;                       // wall-clock freshness for the receive/transmit audio path
 
-    private synchronized void rxInOrder(int seq, byte[] audio) {
+    private final Object rxLock = new Object();
+
+    private void rxInOrder(int seq, byte[] audio) {
         rxPackets++; rxLastLen = audio.length; lastAudioPacketMs = System.currentTimeMillis();
         if (rxNext < 0) rxNext = seq;
         int d = (seq - rxNext) & 0xFFFF;                         // how far ahead of the one due

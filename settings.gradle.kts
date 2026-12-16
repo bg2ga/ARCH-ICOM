@@ -1,4 +1,4 @@
-// ARCH ICOM高级版 — Icom direct-control application for IC-705, IC-7300MK2 and IC-9700.
+// ARCH-ICOM supports direct control of the IC-705, IC-7300MK2 and IC-9700.
 pluginManagement {
     repositories {
         google()                                     // Android Gradle plugin, AndroidX

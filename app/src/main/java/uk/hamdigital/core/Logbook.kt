@@ -95,7 +95,7 @@ object Logbook {
     fun withCall(call: String): List<Qso> = if (call.isBlank()) emptyList() else _qsos.value.filter { it.call.equals(call.trim(), true) }
 
     /** The whole log as ADIF text (oldest first, as logging programs write it). */
-    fun export(list: List<Qso> = _qsos.value): String = HEADER + list.sortedBy { it.startMs }.joinToString("") { record(it) } // ([list]: DevTest)
+    fun export(list: List<Qso> = _qsos.value): String = HEADER + list.sortedBy { it.startMs }.joinToString("") { record(it) }
 
     private fun save() {                              // write the log: a temporary file, then renamed over the old one
         val f = store ?: return

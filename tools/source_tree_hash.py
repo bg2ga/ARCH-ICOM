@@ -1,14 +1,21 @@
 #!/usr/bin/env python3
 import hashlib
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+BUILD = ROOT / "app/build.gradle.kts"
+VERSION = re.search(r'^\s*versionName\s*=\s*"([^"]+)"', BUILD.read_text(encoding="utf-8"), re.MULTILINE)
+if not VERSION:
+    raise SystemExit("Missing Android versionName")
+
 ENTRIES = [ROOT / "app/src", ROOT / "gradle"]
 FILES = [
     ROOT / "build.gradle.kts", ROOT / "settings.gradle.kts", ROOT / "gradle.properties",
-    ROOT / "app/build.gradle.kts", ROOT / "tools", ROOT / "build-advanced.sh",
+    BUILD, ROOT / "tools", ROOT / "build-advanced.sh",
     ROOT / "README.md", ROOT / "LICENSE", ROOT / "THIRD_PARTY_NOTICES.md",
-    ROOT / "release-notes-2.6.2.md",
+    ROOT / "BUILD-INSTRUCTIONS.md", ROOT / "docs/Hytera.md",
+    ROOT / f"release-notes-{VERSION.group(1)}.md",
 ]
 
 def files():

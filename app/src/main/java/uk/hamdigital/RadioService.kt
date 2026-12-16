@@ -23,20 +23,26 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import android.net.wifi.WifiManager
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import uk.hamdigital.hytera.P60Session
+import uk.hamdigital.hytera.p60BackgroundEnabled
 
 class RadioService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var externalPttReceiver: BroadcastReceiver? = null
     private var destroyed = false
+    private var p60: P60Session? = null
+    @Volatile private var resumeId = 0
 
     companion object {
         private const val CHANNEL = "radio"           // notification channel
         private const val ID = 1                      // notification id
         @Volatile private var instance: RadioService? = null
         @Volatile private var targetActive = false
+        private val p60Background = MutableStateFlow(true) // a sticky restart has no Activity
 
         /** Start (or keep) the service - call while the app is on screen (Android allows starting it only then). */
         fun start(ctx: Context) {
@@ -45,6 +51,19 @@ class RadioService : Service() {
         }
 
         fun stop(ctx: Context) { ctx.stopService(Intent(ctx, RadioService::class.java)) }
+
+        fun enterForeground() {
+            if (!ExternalPttBroadcasts.isP60()) return
+            p60Background.value = false
+            instance?.p60?.returnToUi()
+        }
+
+        fun enterBackground() {
+            if (!ExternalPttBroadcasts.isP60()) return
+            p60Background.value = true
+            // Recheck both locks at the actual foreground-to-background handoff.
+            instance?.updateKeepAliveLocks(targetActive)
+        }
 
         fun linkTargetChanged(active: Boolean) {
             targetActive = active
@@ -57,6 +76,9 @@ class RadioService : Service() {
     }
 
     private fun updateKeepAliveLocks(active: Boolean) {
+        // On disconnect IcomNet announces false before clearing its target. Use the
+        // latest notification even if the main thread processes a queued older one.
+        p60?.let { it.setTarget(targetActive); return }
         if (active) acquireKeepAliveLocks() else releaseKeepAliveLocks()
     }
 
@@ -86,7 +108,14 @@ class RadioService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        if (ExternalPttBroadcasts.isHyteraPlatform()) {
+        if (ExternalPttBroadcasts.isP60()) p60 = P60Session(application as HamDigitalApp, p60Background) { keep ->
+            if (keep) acquireKeepAliveLocks() else releaseKeepAliveLocks()
+        }
+        if (p60 != null) {
+            runCatching {
+                externalPttReceiver = uk.hamdigital.hytera.P60Keys().also { it.register(this) }
+            }.onFailure { android.util.Log.w("ARCH-P60", "系统实体键监听注册失败", it) }
+        } else if (ExternalPttBroadcasts.isHyteraPlatform()) {
             runCatching {
                 val receiver = ExternalPttBroadcastReceiver()
                 val filter = IntentFilter().apply { ExternalPttBroadcasts.allActions().forEach(::addAction) }
@@ -97,6 +126,9 @@ class RadioService : Service() {
     }
 
     override fun onDestroy() {
+        resumeId = 0
+        p60?.close()
+        (externalPttReceiver as? uk.hamdigital.hytera.P60Keys)?.close()
         externalPttReceiver?.let { runCatching { unregisterReceiver(it) } }
         externalPttReceiver = null
         if (!destroyed) {
@@ -116,6 +148,9 @@ class RadioService : Service() {
 
     /** The app swiped away from the recent apps: log out of the radio (while this service still keeps the network), then stop. */
     override fun onTaskRemoved(rootIntent: Intent?) {
+        resumeId = 0
+        p60?.setTarget(false)
+        uk.hamdigital.hytera.Pdc690Hardware.close()
         uk.hamdigital.rig.IcomNet.suppressAutoLogin()
         ArchFloatingPttService.disableFromExit(this)
         uk.hamdigital.core.PttLock.lock()
@@ -127,6 +162,7 @@ class RadioService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         instance = this
+        resumeId = startId
         val nm = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "电台连接", NotificationManager.IMPORTANCE_LOW).apply {
@@ -145,19 +181,38 @@ class RadioService : Service() {
                 type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
         }
         try { if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, type) else startForeground(ID, n) }
-        catch (e: Exception) { android.util.Log.w("ARCH-ICOM海能达", "RadioService foreground start failed", e); stopSelf() }
-        updateKeepAliveLocks(targetActive || uk.hamdigital.rig.IcomNet.hasActiveTarget())
+        catch (e: Exception) {
+            android.util.Log.w("ARCH-ICOM海能达", "RadioService foreground start failed", e)
+            stopSelf()
+            if (p60 != null) return START_NOT_STICKY
+        }
+        val restoreP60 = p60?.wasConnected
+        // A sticky restart begins with no target until the profile has been read.
+        // Keep its marker intact if the system kills us again during recovery.
+        if (intent != null || restoreP60 != true || targetActive)
+            updateKeepAliveLocks(targetActive || uk.hamdigital.rig.IcomNet.hasActiveTarget())
         if (intent == null && !uk.hamdigital.rig.IcomNet.hasActiveTarget() && uk.hamdigital.rig.IcomNet.autoLoginAllowed()) {
+            if (restoreP60 == false) {
+                stopSelfResult(startId)
+                return START_NOT_STICKY
+            }
+            if (restoreP60 == true && p60Background.value) uk.hamdigital.rig.IcomNet.enterBackground()
             Thread({
-                val auto = runBlocking { (application as HamDigitalApp).settings.flow.first().autoConnect }
-                if (!auto) { stopSelf(); return@Thread }
+                val settings = runBlocking { (application as HamDigitalApp).settings.flow.first() }
+                if (!settings.autoConnect || (restoreP60 == true && !p60BackgroundEnabled(settings))) {
+                    stopSelfResult(startId)
+                    return@Thread
+                }
                 val profile = uk.hamdigital.core.RadioProfiles.active(this)
-                if (profile == null || profile.address.isBlank() || profile.user.isBlank() || profile.password.isBlank()) stopSelf()
+                if (restoreP60 == true && (resumeId != startId || !p60Background.value ||
+                    targetActive || !uk.hamdigital.rig.IcomNet.autoLoginAllowed())) return@Thread
+                if (profile == null || profile.address.isBlank() || profile.user.isBlank() || profile.password.isBlank() ||
+                    (restoreP60 == true && p60?.matches(profile) != true)) stopSelfResult(startId)
                 else uk.hamdigital.rig.IcomNet.connect(
                     this, profile.address, profile.controlPort, profile.user, profile.password,
                     if (profile.useDefaultPorts) -1 else profile.serialPort,
                     if (profile.useDefaultPorts) -1 else profile.audioPort,
-                    powerOn = true,
+                    powerOn = restoreP60 != true,
                     modelId = profile.model,
                 )
             }, "radio-profile-resume").start()

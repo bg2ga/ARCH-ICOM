@@ -5,6 +5,12 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class DuplexOffsetTest {
+    @Test fun imported23cmOffsetRemainsEditableWithTheExtendedLimit() {
+        assertEquals(20_000_000L, parseOffsetMHz(formatOffsetMHz(20_000_000L), 99_999_900L))
+        assertNull(parseOffsetMHz("20"))
+        assertNull(parseOffsetMHz("100", 99_999_900L))
+    }
+
     @Test
     fun manualMhzInputCoversCommonRepeaterOffsets() {
         assertEquals(600_000L, parseOffsetMHz("0.6"))

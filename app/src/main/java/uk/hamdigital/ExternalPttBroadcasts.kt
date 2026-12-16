@@ -85,6 +85,15 @@ object ExternalPttBroadcasts {
 
     fun isHyteraPlatform(): Boolean = isHyteraModel(Build.MODEL, Build.MANUFACTURER)
 
+    @JvmStatic
+    fun isPdc690(): Boolean = uk.hamdigital.hytera.isPdc690Model(Build.MODEL)
+
+    // This commercial handset has neither the PDC DREAM bridge nor a second screen.
+    fun isP60(): Boolean = uk.hamdigital.hytera.isP60Model(Build.MODEL)
+
+    fun hasBuiltInPtt(model: String? = Build.MODEL, manufacturer: String? = Build.MANUFACTURER) =
+        isHyteraModel(model, manufacturer) || uk.hamdigital.hytera.isP60Model(model)
+
     fun hyteraEvent(intent: Intent?): Int? {
         val action = intent?.action ?: return null
         if (action == HYTERA_PTT_EVENT) {
@@ -96,7 +105,7 @@ object ExternalPttBroadcasts {
         }
         if (action == HYTERA_KEYEVENT_TO_KEYGUARD || action == HYTERA_KEYEVENT ||
             action in SYSTEM_KEY_ACTIONS) {
-            val code = intExtra(intent, "key_value", intExtra(intent, "keyCode", -1))
+            val code = intExtra(intent, "key_value", intExtra(intent, "KeyCode", intExtra(intent, "keyCode", -1)))
             if (code !in HYTERA_KEY_CODES) return null
             // DREAM/PDC firmware uses 1 for pressed and 0 for released on
             // these system broadcasts.

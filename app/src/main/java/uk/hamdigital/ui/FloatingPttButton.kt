@@ -35,13 +35,14 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
+import uk.hamdigital.ExternalPttBroadcasts
 import uk.hamdigital.MainViewModel
 import uk.hamdigital.audio.Transmitter
 import uk.hamdigital.audio.VoiceTx
@@ -72,11 +73,13 @@ private fun VoicePttButton(
     val haptics = LocalHapticFeedback.current
     val settings by vm.settings.collectAsStateWithLifecycle()
     val gate = rememberTxGate(vm)
+    val inline690 = !compact && ExternalPttBroadcasts.isPdc690()
     val rig by Ic705.state.collectAsStateWithLifecycle()
     val txOn by Transmitter.on.collectAsStateWithLifecycle()
     val locked by PttLock.locked.collectAsStateWithLifecycle()
     val latestOnDrag by rememberUpdatedState(onDrag)
     val active by VoiceTx.active.collectAsStateWithLifecycle()
+    var ownedSession by remember { mutableLongStateOf(0L) }
     var error by remember { mutableStateOf("") }
     LaunchedEffect(error) {
         if (error == "PTT 已锁定" || error == "PTT 已解锁") {
@@ -89,13 +92,9 @@ private fun VoicePttButton(
     }
 
     fun releasePress(pressSession: Long) {
-        if (pressSession <= 0L) return
-        VoiceTx.release(pressSession)
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-    }
-
-    fun stopNow() {
-        VoiceTx.stop()
+        if (pressSession <= 0L || ownedSession != pressSession) return
+        ownedSession = 0L
+        VoiceTx.stopOwned(pressSession)
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
 
@@ -107,7 +106,7 @@ private fun VoicePttButton(
             permission.launch(Manifest.permission.RECORD_AUDIO)
             return false
         }
-        if (!VoiceTx.start(ctx, settings)) {
+        if (!VoiceTx.start(ctx, settings, onAccepted = { ownedSession = it })) {
             error = VoiceTx.lastError.value.ifBlank { "PTT 启动失败" }
             return false
         }
@@ -121,13 +120,15 @@ private fun VoicePttButton(
         animationSpec = androidx.compose.animation.core.tween(160),
         label = "ptt-color",
     )
-    LaunchedEffect(txOn) {
-        if (!txOn && VoiceTx.active.value) {
-            VoiceTx.stop()
-            error = "发射已由安全机制停止"
+    // The transmitter stays idle while the radio confirms its input. Only a completed
+    // capture can signal an unexpected stop, and only to the button that started it.
+    LaunchedEffect(active, ownedSession) {
+        if (ownedSession > 0L && !active && !VoiceTx.active.value) {
+            ownedSession = 0L
+            error = VoiceTx.lastError.value.ifBlank { Transmitter.lastError.value }.ifBlank { "发射已由安全机制停止" }
         }
     }
-    DisposableEffect(Unit) { onDispose { VoiceTx.stop() } }
+    DisposableEffect(Unit) { onDispose { VoiceTx.stopOwned(ownedSession) } }
 
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         if (onDrag != null) {
@@ -146,7 +147,15 @@ private fun VoicePttButton(
                 uk.hamdigital.ui.Text("↔", color = Pal.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
-        if (error.isNotBlank()) uk.hamdigital.ui.Text(error, color = Pal.Red, fontSize = 10.sp, modifier = Modifier.padding(bottom = 3.dp))
+        // Keep the lock and touch target in place when the 690's short screen shows an error.
+        val hint = when {
+            !inline690 || active -> ""
+            settings.callsign.isBlank() -> "请在设置 → 我的台站填写呼号"
+            error.isNotBlank() -> error
+            !settings.txOk -> "请在设置 → 音频与发射确认许可"
+            else -> ""
+        }
+        if (!inline690 && error.isNotBlank()) uk.hamdigital.ui.Text(error, color = Pal.Red, fontSize = 10.sp, modifier = Modifier.padding(bottom = 3.dp))
         val buttonSize = if (compact) Modifier.width(112.dp).height(46.dp) else Modifier.fillMaxWidth().height(buttonHeight)
         Box(buttonSize) {
             Box(
@@ -166,7 +175,7 @@ private fun VoicePttButton(
                                         false
                                     }
                                 },
-                                currentSession = VoiceTx::currentSession,
+                                currentSession = { ownedSession },
                             )
                             try {
                                 while (true) {
@@ -181,8 +190,20 @@ private fun VoicePttButton(
                     } else Modifier),
                 contentAlignment = Alignment.Center,
             ) {
-                uk.hamdigital.ui.Text(
-                    when { active && txOn -> "发射"; locked -> "已锁定"; else -> "PTT" },
+                if (hint.isNotBlank()) {
+                    uk.hamdigital.ui.Text(
+                        (if (locked) "已锁定 · " else "PTT · ") + hint,
+                        modifier = Modifier.padding(horizontal = 39.dp),
+                        color = Pal.Amber,
+                        fontSize = 12.sp, lineHeight = 15.sp, textAlign = TextAlign.Center,
+                    )
+                } else uk.hamdigital.ui.Text(
+                    when {
+                        active && txOn -> "发射"
+                        active && VoiceTx.preparing -> "准备中"
+                        locked -> "已锁定"
+                        else -> "PTT"
+                    },
                     color = when { active -> Color.White; locked -> Pal.Muted; else -> Pal.Amber },
                     fontWeight = FontWeight.Bold,
                     fontSize = if (compact) 14.sp else 17.sp,
@@ -194,7 +215,7 @@ private fun VoicePttButton(
                     .background(if (locked) Pal.Amber.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.10f))
                     .border(1.dp, if (locked) Pal.Amber.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
                     .clickable {
-                        if (active) stopNow()
+                        releasePress(ownedSession)
                         PttLock.toggle()
                         error = if (PttLock.locked.value) "PTT 已锁定" else "PTT 已解锁"
                     },

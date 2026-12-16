@@ -1,10 +1,37 @@
 package uk.hamdigital.rig
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NetworkKeepAliveTest {
+    @Test fun transientReceiveGapProbesOnceAndKeepsTheSameLogin() {
+        val lastPacket = 10_000L
+        assertEquals(ReceiveAction.NORMAL, receiveAction(13_000, lastPacket, false, false))
+        assertEquals(ReceiveAction.PROBE, receiveAction(13_001, lastPacket, false, false))
+        assertEquals(ReceiveAction.WAIT, receiveAction(15_001, lastPacket, false, true))
+        assertEquals(ReceiveAction.NORMAL, receiveAction(17_001, 17_000, false, true))
+        assertEquals(ReceiveAction.PROBE, receiveAction(20_001, 17_000, false, false))
+    }
+
+    @Test fun prolongedLossReconnectsAndAnActiveTransmissionNeverGetsExtraTime() {
+        for (probing in listOf(false, true)) {
+            assertEquals(ReceiveAction.RECONNECT, receiveAction(18_000, 10_000, false, probing))
+            assertEquals(ReceiveAction.RECONNECT, receiveAction(13_001, 10_000, true, probing))
+            assertEquals(ReceiveAction.NORMAL, receiveAction(13_000, 10_000, true, probing))
+            assertEquals(ReceiveAction.NORMAL, receiveAction(30_000, 0, false, probing))
+        }
+    }
+
+    @Test fun memoryTrafficYieldsToBothAudioAndControlWithoutRequiringAnAudioStreamAtStartup() {
+        assertTrue(memoryLinkReady(10_000, 9_000, 8_500))
+        assertTrue(memoryLinkReady(10_000, 0, 10_000))
+        assertFalse(memoryLinkReady(10_000, 8_999, 10_000))
+        assertFalse(memoryLinkReady(10_000, 10_000, 8_499))
+        assertFalse(memoryLinkReady(10_000, 10_000, 0))
+    }
+
     @Test fun onlyBackgroundTransientSendFailuresAreTolerated() {
         assertTrue(transientBackgroundNetworkError(true, "sendto failed: EPERM (Operation not permitted)"))
         assertTrue(transientBackgroundNetworkError(true, "Network is unreachable"))

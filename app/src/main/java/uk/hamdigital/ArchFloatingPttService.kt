@@ -142,15 +142,19 @@ class ArchFloatingPttService : AccessibilityService() {
             return
         }
         val wm = windowManager ?: return
+        var overlaySession = 0L
         val view = ArchPttOverlayView(
             this,
             wm,
             onPttStart = {
-                val ok = VoiceTx.start(this, settings)
+                val ok = VoiceTx.start(this, settings) { overlaySession = it }
                 if (!ok) toast(VoiceTx.lastError.value.ifBlank { "PTT 无法启动" })
                 ok
             },
-            onPttStop = { VoiceTx.stop() },
+            onPttStop = {
+                VoiceTx.stopOwned(overlaySession)
+                overlaySession = 0L
+            },
             onToggleLock = {
                 VoiceTx.stop()
                 PttLock.toggle()
@@ -187,7 +191,6 @@ class ArchFloatingPttService : AccessibilityService() {
     private fun hideOverlay() {
         val view = overlay ?: return
         view.cancelPendingStart()
-        VoiceTx.stop()
         runCatching { windowManager?.removeView(view) }
         overlay = null
     }
@@ -277,7 +280,11 @@ internal class ArchPttOverlayView(
     }
     fun setLocked(value: Boolean) { locked = value; invalidate() }
     fun setActive(value: Boolean) { active = value; invalidate() }
-    fun setConnected(value: Boolean) { connected = value; invalidate() }
+    fun setConnected(value: Boolean) {
+        if (connected == value) return
+        connected = value
+        invalidate()
+    }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)

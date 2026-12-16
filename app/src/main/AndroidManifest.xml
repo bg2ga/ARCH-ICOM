@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- ARCH-ICOM海能达 direct IC-705 remote control. -->
+<!-- ARCH-ICOM for Hytera terminals. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />           <!-- receive audio: the IC-705 over USB, or the microphone (asked on first use) -->
@@ -16,6 +16,10 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />            <!-- its notification -->
     <uses-feature android:name="android.hardware.usb.host" android:required="false" /> <!-- the IC-705's USB lead (not needed for the microphone) -->
     <uses-feature android:name="android.hardware.microphone" android:required="false" /> <!-- tablets without one can still use the radio's audio -->
+
+    <queries>
+        <package android:name="com.dream.call" />
+    </queries>
 
     <application
         android:name=".HamDigitalApp"
@@ -42,6 +46,11 @@
             </intent-filter>
             <meta-data android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" android:resource="@xml/usb_device_filter" />
         </activity>
+        <!-- Binder lifetime restores the narrowband switch if the UI process dies. -->
+        <service
+            android:name=".hytera.Pdc690NarrowbandService"
+            android:process=":pdc690_nb"
+            android:exported="false" />
         <!-- Keeps the radio link and receive audio running in the background (RadioService.kt) -->
         <service
             android:name=".RadioService"
